@@ -2,7 +2,7 @@
 
 Delivery is a programming game: you run a delivery company in a city, by code. This is the tool
 for your terminal. With it you look at your city and send commands from outside, whatever language
-your program is in.
+your program is in, and you run a whole city on your own machine to try your code.
 
 ```
 $ delivery login
@@ -18,13 +18,34 @@ $ delivery status
 You make an access key on the game's website, in **Settings**. `delivery help` lists every call, and
 `delivery help <call>` says more about one.
 
+## A city on your machine
+
+```
+$ delivery run main.py --new --ticks 2000
+Downloading the runner, 9.6 MB: rules version 1.
+Local run · a new city · seed 4711 · rules version 1
+Look at it: http://127.0.0.1:53211/cities/1
+```
+
+- The rules of the game run on your machine, with no cost and no risk for your live company. You need
+  Python 3.10 or newer, and nothing else: the runner brings the library of the game with it.
+- `--with other.py` lets a second program play, with a company of its own. `--speed full` goes as
+  fast as it can. `--debug` waits until you start the program in your editor or your debugger.
+  `delivery help run` lists every option.
+- The first run downloads the runner from the server and checks it. After that, a run downloads one
+  only when the rules of the game changed. `--offline` does not ask the server at all.
+  `delivery runner list` shows the runners on your machine, and `delivery runner clean` removes all
+  but the newest.
+- Your programs get the environment of your terminal, but never your access key.
+
 ## For your own programs
 
 - `--json` prints the answer as data, one line of JSON. An error is `{"error": "…"}`.
 - A call ends with a number: **0** it worked, **1** the CLI broke, **2** the line cannot be read, or
   names something that is not there, **3** the game refused it, **4** you are not allowed to do it,
-  **5** the server could not be reached or could not answer. "I could not find out" never looks like
-  "it worked".
+  **5** the server could not be reached or could not answer. A local run also has **6**, a program
+  ended by itself, and **7**, the run could not have its starting point. **130** means that you
+  pressed Ctrl-C. "I could not find out" never looks like "it worked".
 - `DELIVERY_KEY`, `DELIVERY_CITY` and `DELIVERY_SERVER` in the environment take the place of
   `delivery login`, `delivery use` and `--server`.
 
@@ -40,6 +61,9 @@ machine.
 - `internal/calls/calls.go` and `internal/deliveryapi/api.go` hold every command, every operation, every
   piece of readable data and every shape of the player API. They are **generated** from the game's
   API description and written here by the game's release step. Never edit them by hand.
+- `internal/localrun` starts the runner and the programs of a local run, and ends all of them.
+  `internal/runner` downloads runners and keeps them. The rules of the game are in the runner, and
+  nothing here knows one.
 - Everything else is written by hand and knows no command by name, so a new command in the game
   needs no change here.
 
@@ -52,4 +76,5 @@ go build -o delivery .
 go test ./...
 ```
 
-The tests need no server and no network. The game tests this CLI against its real server too.
+The tests need no server, no network and no Python: the test binary plays the runner and the programs
+of a local run. The game tests this CLI against its real server and its real runner too.

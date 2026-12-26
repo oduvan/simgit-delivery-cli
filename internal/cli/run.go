@@ -1,0 +1,306 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/oduvan/simgit-delivery-cli/internal/calls"
+	"github.com/oduvan/simgit-delivery-cli/internal/deliveryapi"
+	"github.com/oduvan/simgit-delivery-cli/internal/localrun"
+	"github.com/oduvan/simgit-delivery-cli/internal/runner"
+	"github.com/oduvan/simgit-delivery-cli/internal/show"
+)
+
+// runHelp are the options of a run. Those that set up the city come from the generated table.
+func runHelp() [][]string {
+	rows := [][]string{
+		{"--new", "Start in a new city."},
+		{"--with <file>", "Another program, with a company of its own. It can stand there several times."},
+		{"--company <name>", "The name of a company. The first one is for the first program, and so on."},
+		{"--ticks <number>", "End the run at this tick. Without it, it goes on until you press Ctrl-C."},
+		{"--speed <number>", "How many ticks run in a second, at most, or \"full\": as fast as it goes. Without it, 1, the speed of the game."},
+		{"--paused", "Begin with the city standing still. The page of the run lets it go."},
+		{"--open", "Open the page of the run in your browser."},
+		{"--port <number>", "The port of that page. Without it, it is a free one."},
+		{"--seed <number>", "The same seed and the same settings give the same city."},
+	}
+	for _, s := range calls.Settings {
+		text := s.Text
+		if len(s.Values) > 0 {
+			text += " One of: " + strings.Join(s.Values, ", ") + "."
+		}
+		rows = append(rows, []string{"--" + option(s.Name) + " <" + s.Kind + ">", text + " Without it: " + s.First + "."})
+	}
+	return append(rows,
+		[]string{"--debug", "Do not start the first program, but say how your editor or your debugger starts it."},
+		[]string{"--python <file>", "The Python that runs the programs. Without it, it is the python3 of your terminal."},
+		[]string{"--offline", "Do not ask the server, and use the runner that is on this machine."},
+		[]string{"--quiet", "Do not print what happens in the city."},
+	)
+}
+
+func runOptions() []string {
+	names := []string{"from", "at"} // they are known, and refused with a sentence of their own
+	for _, row := range runHelp() {
+		name, _, _ := strings.Cut(strings.TrimPrefix(row[0], "--"), " ")
+		names = append(names, name)
+	}
+	return names
+}
+
+func noStart(format string, args ...any) error { return &ended{NoStart, fmt.Sprintf(format, args...)} }
+
+func (c *call) run() error {
+	if err := c.most(1, own["run"].usage); err != nil {
+		return err
+	}
+	if len(c.words) == 0 {
+		return badLine("name the file of your program: %s", own["run"].usage)
+	}
+	if c.options.has("from") || c.options.has("at") {
+		return noStart("a run cannot start from a live city yet. Start in a new one: %s", own["run"].usage)
+	}
+	if !c.options.has("new") {
+		return noStart("say where the run starts. This version knows a new city: %s", own["run"].usage)
+	}
+	cfg := localrun.Config{From: "a new city", In: c.In, Out: c.Out, Err: c.Err, Env: c.Environ,
+		JSON: c.json(), Quiet: c.options.has("quiet"), Debug: c.options.has("debug")}
+	var err error
+	if cfg.Programs, err = programs(append([]string{c.words[0]}, c.options["with"]...), c.options["company"]); err != nil {
+		return err
+	}
+	if cfg.Start, err = c.start(len(cfg.Programs)); err != nil {
+		return err
+	}
+	if cfg.Python, err = python(c.ctx, c.options.last("python")); err != nil {
+		return err
+	}
+	r, err := c.theRunner()
+	if err != nil {
+		return err
+	}
+	cfg.Runner = r.Path
+	if c.options.has("open") {
+		cfg.Open = c.Browser
+	}
+
+	summary, err := localrun.Run(c.ctx, cfg)
+	var bad localrun.BadStart
+	if errors.As(err, &bad) {
+		return badLine("%v", bad)
+	}
+	if err != nil {
+		return err
+	}
+	if c.json() {
+		if err := c.asJSON(summary); err != nil {
+			return err
+		}
+	} else {
+		_, _ = fmt.Fprint(c.Out, summary.Text())
+	}
+	switch summary.Ended {
+	case localrun.Crashed:
+		return &ended{ProgramEnded, ""}
+	case localrun.Stopped:
+		return &ended{Stopped, ""}
+	}
+	return nil
+}
+
+// programs gives every file a name and a company that no other one has.
+func programs(files, companies []string) ([]localrun.Program, error) {
+	if len(companies) > len(files) {
+		return nil, badLine("--company stands there %d times, and the run has %d %s", len(companies), len(files), map[bool]string{true: "program", false: "programs"}[len(files) == 1])
+	}
+	var all []localrun.Program
+	names, taken := map[string]bool{}, map[string]bool{}
+	for i, file := range files {
+		info, err := os.Stat(file)
+		if err != nil || info.IsDir() {
+			return nil, badLine("there is no file %q", file)
+		}
+		if filepath.Ext(file) != ".py" {
+			return nil, badLine("%q is no Python file. This version runs programs whose first file ends with .py", file)
+		}
+		name := filepath.Base(file)
+		if slices.ContainsFunc(files, func(other string) bool { return other != file && filepath.Base(other) == name }) {
+			name = filepath.ToSlash(file) // two files with one name, in two folders
+		}
+		company := strings.TrimSuffix(filepath.Base(file), ".py")
+		if i < len(companies) {
+			company = companies[i]
+			if taken[company] {
+				return nil, badLine("two companies cannot both have the name %q", company)
+			}
+		}
+		p := localrun.Program{File: file, Name: unlike(names, tail(name, 90)), Company: unlike(taken, tail(company, 35))}
+		if i < len(companies) {
+			p.Company = company
+		}
+		all = append(all, p)
+	}
+	return all, nil
+}
+
+// tail is the end of a long name: what tells two paths apart is more often there.
+func tail(name string, most int) string {
+	r := []rune(name)
+	return string(r[max(0, len(r)-most):])
+}
+
+func unlike(taken map[string]bool, name string) string {
+	unique := name
+	for n := 2; taken[unique]; n++ {
+		unique = fmt.Sprintf("%s %d", name, n)
+	}
+	taken[unique] = true
+	return unique
+}
+
+// start reads what the runner is told. The runner says whether it is allowed.
+func (c *call) start(programs int) (deliveryapi.RunnerStart, error) {
+	var start deliveryapi.RunnerStart
+	settings := map[string]any{"solo": programs == 1}
+	for _, s := range calls.Settings {
+		text := s.First
+		if name := option(s.Name); c.options.has(name) {
+			text = c.options.last(name)
+		}
+		v, err := value(s, text)
+		if err != nil {
+			return start, err
+		}
+		settings[s.Name] = v
+	}
+	text, err := json.Marshal(settings)
+	if err == nil {
+		err = json.Unmarshal(text, &start.Settings)
+	}
+	if err != nil {
+		return start, err
+	}
+	for name, to := range map[string]**int64{"ticks": &start.Until, "speed": &start.Speed, "port": &start.Port} {
+		if !c.options.has(name) {
+			continue
+		}
+		text := c.options.last(name)
+		n, err := strconv.ParseInt(text, 10, 64)
+		if name == "speed" && text == "full" {
+			n, err = 0, nil
+		}
+		if err != nil || n < 0 {
+			return start, badLine("--%s must be a whole number, and not %q", name, text)
+		}
+		*to = &n
+	}
+	if c.options.has("seed") {
+		seed := c.options.last("seed")
+		start.Seed = &seed
+	}
+	if c.options.has("paused") {
+		paused := true
+		start.Paused = &paused
+	}
+	return start, nil
+}
+
+// python finds the Python that runs the programs, and asks for its version.
+func python(ctx context.Context, named string) (string, error) {
+	name := named
+	if name == "" {
+		name = "python3"
+		if runtime.GOOS == "windows" {
+			name = "python"
+		}
+	}
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return "", &ended{Broke, fmt.Sprintf("there is no %s on this machine, and your program needs Python 3.10 or newer. Install it, or name one with --python", name)}
+	}
+	if path, err = filepath.Abs(path); err != nil {
+		return "", err
+	}
+	ctx, stop := context.WithTimeout(ctx, 20*time.Second)
+	defer stop()
+	out, err := exec.CommandContext(ctx, path, "-c", "import sys; print(*sys.version_info[:2])").Output()
+	var major, minor int
+	if _, wrong := fmt.Sscan(string(out), &major, &minor); err != nil || wrong != nil {
+		return "", &ended{Broke, fmt.Sprintf("%s does not say its version, so it does not look like Python. Name another one with --python", path)}
+	}
+	if major != 3 || minor < 10 {
+		return "", &ended{Broke, fmt.Sprintf("%s is Python %d.%d, and your program needs 3.10 or newer. Name another one with --python", path, major, minor)}
+	}
+	return path, nil
+}
+
+// theRunner finds the runner of this run. A run never takes another one in silence.
+func (c *call) theRunner() (runner.Runner, error) {
+	store := runner.Store{Dir: c.Runners}
+	if c.options.has("offline") {
+		all, err := store.List()
+		if err != nil {
+			return runner.Runner{}, err
+		}
+		if len(all) == 0 {
+			return runner.Runner{}, noStart("there is no runner on this machine yet. The first run needs the server")
+		}
+		_, _ = fmt.Fprintf(c.Err, "Using the runner that was used last, on %s: rules version %d. The game may have a newer one.\n", all[0].Used.Format(time.DateOnly), all[0].Rules)
+		return all[0], nil
+	}
+	cl, err := c.client()
+	if err != nil {
+		return runner.Runner{}, err
+	}
+	r, err := store.Get(c.ctx, cl, func(text string) { _, _ = fmt.Fprintln(c.Err, text) })
+	if err != nil && c.ctx.Err() == nil {
+		return r, noStart("the runner could not be had: %v. With --offline a run uses the one that is on this machine", err)
+	}
+	return r, err
+}
+
+func (c *call) runner() error {
+	if len(c.words) != 1 || c.words[0] != "list" && c.words[0] != "clean" {
+		return badLine("it is typed like this: %s", own["runner"].usage)
+	}
+	store := runner.Store{Dir: c.Runners}
+	of, title := store.List, "There is no runner on this machine. The first local run downloads one."
+	if c.words[0] == "clean" {
+		of, title = store.Clean, "Nothing to remove."
+	}
+	all, err := of()
+	if err != nil {
+		return err
+	}
+	if c.json() {
+		if all == nil {
+			all = []runner.Runner{}
+		}
+		return c.asJSON(all)
+	}
+	if len(all) == 0 {
+		c.say("%s", title)
+		return nil
+	}
+	rows := [][]string{{"rules", "commit", "used last", "size"}}
+	for _, r := range all {
+		rows = append(rows, []string{number(r.Rules), show.Clean(r.Commit), r.Used.Format(time.DateOnly), fmt.Sprintf("%.1f MB", float64(r.Size)/1e6)})
+	}
+	if c.words[0] == "clean" {
+		c.say("Removed:")
+	}
+	var b strings.Builder
+	show.Table(&b, rows, []bool{true, false, false, true}, "")
+	_, err = fmt.Fprint(c.Out, b.String())
+	return err
+}

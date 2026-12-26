@@ -1,0 +1,359 @@
+package localrun
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/oduvan/simgit-delivery-cli/internal/deliveryapi"
+	"github.com/oduvan/simgit-delivery-cli/internal/localrun/fakes"
+)
+
+func TestMain(m *testing.M) {
+	if status, played := fakes.Play(); played {
+		os.Exit(status)
+	}
+	os.Exit(m.Run())
+}
+
+func ptr[T any](v T) *T { return &v }
+
+type tried struct {
+	Config
+	t        *testing.T
+	home     string
+	out, err *fakes.Screen
+}
+
+// try prepares a run of programs that do what the texts say.
+func try(t *testing.T, runner string, programs ...string) *tried {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &tried{t: t, home: t.TempDir(), out: &fakes.Screen{}, err: &fakes.Screen{}}
+	r.Config = Config{Runner: self, Python: self, From: "a new city", In: strings.NewReader(""), Out: r.out, Err: r.err}
+	r.Env = append(os.Environ(), "FAKE_RUNNER="+runner, "FAKE_HOME="+r.home, "DELIVERY_KEY=dlv_secret",
+		"GORACE=atexit_sleep_ms=0") // or every process of the race detector takes a second to end
+	for i, does := range programs {
+		folder := filepath.Join(r.home, "code"+strconv.Itoa(i+1))
+		_ = os.Mkdir(folder, 0o700)
+		file := filepath.Join(folder, "main.py")
+		if err := os.WriteFile(file, []byte(does), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		name := []string{"main.py", "other.py", "a.py"}[i]
+		r.Programs = append(r.Programs, Program{File: file, Name: name, Company: "Company " + strconv.Itoa(i+1)})
+	}
+	return r
+}
+
+// run runs it and checks that nothing is left behind.
+func (r *tried) run(ctx context.Context) (Summary, error) {
+	r.t.Helper()
+	s, err := Run(ctx, r.Config)
+	if _, left := os.Stat(filepath.Join(r.home, "runner-is-alive")); left == nil {
+		r.t.Error("the runner was not ended in order")
+	}
+	return s, err
+}
+
+func (r *tried) shows(texts ...string) {
+	r.t.Helper()
+	for _, text := range texts {
+		if !strings.Contains(r.out.String(), text) {
+			r.t.Errorf("the output does not show %q:\n%s", text, r.out)
+		}
+	}
+}
+
+func faster(t *testing.T) {
+	was := []time.Duration{starting, leaving, closing}
+	starting, leaving, closing = 2*time.Second, 300*time.Millisecond, time.Second
+	t.Cleanup(func() { starting, leaving, closing = was[0], was[1], was[2] })
+}
+
+func TestARunToItsLastTick(t *testing.T) {
+	r := try(t, "plays", "wait")
+	r.Start.Until = ptr(int64(1200))
+	r.Start.Seed = ptr("7")
+	opened := ""
+	r.Open = func(address string) error { opened = address; return errors.New("no browser here") }
+	s, err := r.run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cash := int64(1000)
+	want := Summary{Type: "summary", Ended: Finished, Why: "it reached its last tick", From: "a new city", Seed: "7", Rules: 14, Commit: "c0mm1t",
+		Tick: 41, Fingerprint: "f1n6e2", Programs: []Count{{Name: "main.py", Company: "Company 1", Commands: 2, Refused: 1, Cash: &cash}}}
+	a, _ := json.Marshal(s)
+	b, _ := json.Marshal(want)
+	if string(a) != string(b) {
+		t.Errorf("the summary is\n%s\nand not\n%s", a, b)
+	}
+	if !strings.Contains(opened, "/cities/1") || !strings.Contains(r.err.String(), "the browser does not open: no browser here") {
+		t.Errorf("the browser got %q, and the player was told %q", opened, r.err)
+	}
+	r.shows("Local run · a new city · seed 7 · rules version 14\n", "Look at it: http://127.0.0.1:",
+		"tick 0     car 1 is free (started)\n",
+		"tick 0     car 1: go_to 14   \"near\"\n",
+		"tick 37    car 1: go_to 99   refused: no_route. No road leads there.\n",
+		"tick 37    | a\ntick 37    | b·[2J\n",
+		"tick 39    car.fly {\"high\":true}\n")
+	for _, never := range []string{"\x1b", "weather", "no message"} {
+		if strings.Contains(r.out.String(), never) {
+			t.Errorf("the output shows %q:\n%s", never, r.out)
+		}
+	}
+	text := s.Text()
+	for _, line := range []string{"The run ended at tick 41: it reached its last tick.\n", "seed 7 · rules version 14 · fingerprint f1n6e2\n",
+		"program  company    commands  refused   cash\n", "main.py  Company 1         2        1  1\u202f000\n"} {
+		if !strings.Contains(text, line) {
+			t.Errorf("the summary lacks %q:\n%s", line, text)
+		}
+	}
+	// The runner was told what the player chose, and the names.
+	var start deliveryapi.RunnerStart
+	told, _ := os.ReadFile(filepath.Join(r.home, "start.json"))
+	if err := json.Unmarshal(told, &start); err != nil || *start.Until != 1200 || *start.Seed != "7" || start.Programs[0] != (deliveryapi.RunnerProgram{Name: "main.py", CompanyName: "Company 1"}) {
+		t.Errorf("the runner was told %s, %v", told, err)
+	}
+}
+
+func TestARunForAProgramThatReadsIt(t *testing.T) {
+	r := try(t, "plays", "say hello")
+	r.Start.Until, r.JSON = ptr(int64(5)), true
+	if _, err := r.run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(r.out.String()), "\n")
+	if !strings.HasPrefix(lines[0], `{"type":"ready"`) || !slices.Contains(lines, `{"type":"weather","tick":38,"rain":true}`) {
+		t.Errorf("the lines of the runner are not passed on as they are:\n%s", r.out)
+	}
+	if strings.Contains(r.out.String(), "hello") || !strings.Contains(r.err.String(), "hello") {
+		t.Errorf("what a program prints must not be among the data:\n%s", r.out)
+	}
+}
+
+func TestAQuietRun(t *testing.T) {
+	r := try(t, "plays", "say hello")
+	r.Start.Until, r.Quiet = ptr(int64(5)), true
+	if _, err := r.run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r.shows("Local run", "hello")
+	if strings.Contains(r.out.String(), "go_to") {
+		t.Errorf("a quiet run tells everything:\n%s", r.out)
+	}
+}
+
+func TestSeveralPrograms(t *testing.T) {
+	r := try(t, "plays", "say one", "say two")
+	r.Start.Until = ptr(int64(5))
+	s, err := r.run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Programs) != 2 || *s.Programs[1].Cash != 2000 || s.Programs[0].Commands != 2 || s.Programs[1].Commands != 0 {
+		t.Errorf("the summary is %+v", s)
+	}
+	r.shows("tick 0     main.py   car 1 is free", "other.py  two\n", "other.py  no end\n")
+	if out := r.out.String(); !strings.HasPrefix(out[strings.Index(out, "one\n")-1:], "\none") {
+		t.Errorf("the first program has the terminal for itself, without its name:\n%s", out)
+	}
+	if !strings.Contains(r.err.String(), "other.py  to the errors\n") {
+		t.Errorf("the errors of the second program: %q", r.err)
+	}
+}
+
+func TestWhatAProgramGets(t *testing.T) {
+	r := try(t, "plays", "environment DELIVERY_SOCKET PYTHONPATH PYTHONHASHSEED PYTHONUNBUFFERED DELIVERY_KEY MINE")
+	r.Env = append(r.Env, "PYTHONPATH=/my/own", "MINE=kept", "PYTHONHASHSEED=4")
+	r.Start.Until = ptr(int64(5))
+	if _, err := r.run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r.shows("DELIVERY_SOCKET=tcp://127.0.0.1:", "PYTHONPATH=/the/library"+string(os.PathListSeparator)+"/my/own.\n",
+		"PYTHONHASHSEED=4.\n", "PYTHONUNBUFFERED=1.\n", "DELIVERY_KEY=.\n", "MINE=kept.\n", "folder code1\n")
+}
+
+func TestTheFirstProgramCanBeTypedTo(t *testing.T) {
+	r := try(t, "plays", "ask")
+	r.In = strings.NewReader("continue\n")
+	ctx, stop := context.WithCancel(context.Background())
+	go func() {
+		for range 300 {
+			if strings.Contains(r.out.String(), "you typed") {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		stop()
+	}()
+	if _, err := r.run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.shows("you typed continue\n")
+}
+
+func TestAProgramThatEnds(t *testing.T) {
+	faster(t)
+	for does, want := range map[string]string{
+		"crash 3":       "main.py ended with the status 3. A program of the game never ends by itself",
+		"crash 0":       "main.py ended. A program of the game never ends by itself",
+		"crash-later 4": "main.py ended with the status 4.",
+		"leave":         "main.py left the game and did not end.",
+	} {
+		r := try(t, "waits for nobody", does)
+		s, err := r.run(context.Background())
+		if err != nil || s.Ended != Crashed || !strings.HasPrefix(s.Why, want) {
+			t.Errorf("%s: %+v, %v", does, s, err)
+		}
+	}
+	r := try(t, "waits for nobody", "wait", "crash 5")
+	if s, err := r.run(context.Background()); err != nil || !strings.HasPrefix(s.Why, "other.py ended with the status 5") {
+		t.Errorf("the second program ends: %+v, %v", s, err)
+	}
+}
+
+// TestCtrlC stops runs whose programs behave in every way. Each must be over soon.
+func TestCtrlC(t *testing.T) {
+	faster(t)
+	for _, does := range []string{"wait", "stubborn"} {
+		r := try(t, "plays", does)
+		ctx, stop := context.WithCancel(context.Background())
+		time.AfterFunc(700*time.Millisecond, stop)
+		began := time.Now()
+		s, err := r.run(ctx)
+		if err != nil || s.Ended != Stopped || s.Why != "you stopped it" || s.Tick != 41 {
+			t.Errorf("%s: %+v, %v", does, s, err)
+		}
+		if took := time.Since(began); took > 4*time.Second {
+			t.Errorf("%s: the run took %v to end", does, took)
+		}
+		if does == "stubborn" {
+			pid, err := os.ReadFile(filepath.Join(r.home, "stubborn"))
+			if err != nil {
+				t.Fatal("the stubborn program never ran")
+			}
+			if runs(string(pid)) {
+				t.Errorf("the stubborn program %s still runs", pid)
+			}
+		}
+	}
+}
+
+func runs(pid string) bool {
+	if runtime.GOOS == "windows" {
+		out, _ := exec.Command("tasklist", "/FI", "PID eq "+pid).Output()
+		return strings.Contains(string(out), pid)
+	}
+	return exec.Command("kill", "-0", pid).Run() == nil
+}
+
+func TestARunnerThatDoesNotDoItsPart(t *testing.T) {
+	faster(t)
+	for does, want := range map[string]string{
+		"refuses":            "the seed must be a ·[31mnumber",
+		"cannot":             "the disk is full",
+		"ends at once":       "the runner ended before it had a city",
+		"silent":             "the runner has no city after",
+		"is from the future": "this runner says something else",
+		"breaks":             "the city is broken",
+		"is gone":            "the runner ended by itself",
+	} {
+		r := try(t, does, "wait")
+		s, err := r.run(context.Background())
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %+v, %v, want %q", does, s, err, want)
+		}
+		if bad := errors.As(err, new(BadStart)); bad != (does == "refuses") {
+			t.Errorf("%s: the player is told that the start is bad: %t", does, bad)
+		}
+	}
+	r := try(t, "plays", "wait")
+	r.Runner = filepath.Join(r.home, "nothing")
+	if _, err := r.run(context.Background()); err == nil || !strings.Contains(err.Error(), "the runner does not start") {
+		t.Errorf("no runner at all: %v", err)
+	}
+	r = try(t, "plays", "wait")
+	r.Python = filepath.Join(r.home, "nothing")
+	if _, err := r.run(context.Background()); err == nil || !strings.Contains(err.Error(), "main.py does not start") {
+		t.Errorf("no Python at all: %v", err)
+	}
+}
+
+func TestARunnerThatDoesNotEnd(t *testing.T) {
+	faster(t)
+	r := try(t, "does not end", "wait")
+	r.Start.Until = ptr(int64(5))
+	began := time.Now()
+	s, err := Run(context.Background(), r.Config)
+	if err != nil || s.Ended != Finished || time.Since(began) > 5*time.Second {
+		t.Errorf("after %v: %+v, %v", time.Since(began), s, err)
+	}
+}
+
+func TestACityThatDoesNotSayTheCash(t *testing.T) {
+	r := try(t, "forgets the cash", "wait")
+	r.Start.Until = ptr(int64(5))
+	s, err := r.run(context.Background())
+	if err != nil || s.Programs[0].Cash != nil || !strings.Contains(s.Text(), "–") {
+		t.Errorf("%+v, %v\n%s", s, err, s.Text())
+	}
+}
+
+// TestARunForADebugger waits for a program that the player starts, twice.
+func TestARunForADebugger(t *testing.T) {
+	r := try(t, "plays", "wait", "wait")
+	r.Debug = true
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() {
+		defer stop()
+		wait := func(text string, times int) bool {
+			for range 500 {
+				if strings.Count(r.out.String(), text) >= times {
+					return true
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			t.Errorf("the output never shows %q %d times:\n%s", text, times, r.out)
+			return false
+		}
+		for n := range 2 {
+			if !wait("DELIVERY_SOCKET=", 1) {
+				return
+			}
+			_, after, _ := strings.Cut(r.out.String(), "DELIVERY_SOCKET=")
+			socket, _, _ := strings.Cut(after, "\n")
+			cmd := exec.Command(r.Python, "-m", "delivery", r.Programs[0].File)
+			cmd.Env = append(slices.Clone(r.Env), "DELIVERY_SOCKET="+socket)
+			if err := cmd.Start(); err != nil {
+				t.Error(err)
+				return
+			}
+			ok := wait("it is here", n+1)
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			if !ok || !wait("it has ended, and the city waits", n+1) {
+				return
+			}
+		}
+	}()
+	s, err := r.run(ctx)
+	if err != nil || s.Ended != Stopped {
+		t.Errorf("%+v, %v", s, err)
+	}
+	r.shows("The city waits for main.py. Start it in your editor or your debugger:\n", "PYTHONPATH=/the/library\n", "-m delivery main.py\n")
+}

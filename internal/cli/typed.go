@@ -10,6 +10,7 @@ import (
 	"github.com/oduvan/simgit-delivery-cli/internal/calls"
 	"github.com/oduvan/simgit-delivery-cli/internal/deliveryapi"
 	"github.com/oduvan/simgit-delivery-cli/internal/show"
+	"github.com/oduvan/simgit-delivery-cli/internal/words"
 )
 
 // special are the operations that the CLI does in its own way, because a terminal has more use for
@@ -79,7 +80,7 @@ func (c *call) command(city string, t calls.Call, params map[string]any) error {
 	} else if a.Accepted {
 		c.say("accepted")
 	} else {
-		c.say("refused: %s", because(a.Code))
+		c.say("refused: %s", words.Because(a.Code))
 	}
 	if !a.Accepted {
 		return &ended{Refused, ""}
@@ -103,7 +104,7 @@ func (c *call) operation(city string, t calls.Call, params map[string]any) error
 	case c.json():
 		c.say("%s", oneLine(answer))
 	case no:
-		c.say("it would be refused: %s", because(asked.Code))
+		c.say("it would be refused: %s", words.Because(asked.Code))
 	case string(oneLine(answer)) == "{}":
 		c.say("done")
 	default:
@@ -115,18 +116,6 @@ func (c *call) operation(city string, t calls.Call, params map[string]any) error
 		return &ended{Refused, ""}
 	}
 	return nil
-}
-
-// because is a refusal code with what it means. A code this version of the CLI does not know
-// stands alone.
-func because(code *string) string {
-	if code == nil {
-		return "no reason was given"
-	}
-	if text, ok := calls.Codes[*code]; ok {
-		return *code + ". " + text
-	}
-	return show.Clean(*code)
 }
 
 // oneLine is an answer as one line, as programs read it. It is JSON already.

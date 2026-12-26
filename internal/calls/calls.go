@@ -10,6 +10,7 @@ type Param struct {
 	Of       string   // for an id what it points at, for a shape its name, for a list the kind of its elements
 	Values   []string // for an enum
 	Optional bool
+	First    string // for a setting: its value when nothing else is typed
 	Text     string
 }
 
@@ -75,10 +76,17 @@ var Operations = []Call{
 var Data = []Datum{
 	{Name: "city", Private: false, Text: "The tick, the day and the ticks in a day."},
 	{Name: "me.cars", Private: true, Text: "Each of the company's cars, in full."},
-	{Name: "map", Private: false, Text: "The map: nodes, roads, districts, items, businesses and the start place."},
-	{Name: "positions", Private: false, Text: "Every car's company and position."},
+	{Name: "city.map", Private: false, Text: "The map: nodes, roads, districts, items, businesses and the start place."},
 	{Name: "me", Private: true, Text: "The company's own data: cash, cars and drivers."},
 	{Name: "memory", Private: true, Text: "The company's memory: each value, with who wrote it last and at which tick."},
+}
+
+// Settings are what a new city can be set up with, for a local run.
+var Settings = []Param{
+	{Name: "size", Kind: "enum", Text: "The size of the map.", Values: []string{"small", "medium", "large"}, First: "medium"},
+	{Name: "demand", Kind: "enum", Text: "How much the shops ask for.", Values: []string{"low", "normal", "high"}, First: "normal"},
+	{Name: "fuel_and_service", Kind: "enum", Text: "How harsh fuel and service are.", Values: []string{"gentle", "normal", "harsh"}, First: "normal"},
+	{Name: "starting_cash", Kind: "int", Text: "The cash every company starts with.", First: "5000"},
 }
 
 // Events are all events.

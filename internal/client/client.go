@@ -192,9 +192,62 @@ func reason(err error) error {
 	var u *url.Error
 	if errors.As(err, &u) {
 		if u.Timeout() {
-			return fmt.Errorf("nothing came within %v", timeout)
+			return errors.New("nothing came for too long")
 		}
 		return u.Err
 	}
 	return err
+}
+
+// downloading is how long a download may take, also over a slow line.
+const downloading = 15 * time.Minute
+
+// Download writes a file of the server to w, and fails when it does not have exactly this size.
+// Anybody may download it, so no key is sent.
+func (c *Client) Download(ctx context.Context, path string, size int64, w io.Writer) error {
+	base, err := url.Parse(c.Server)
+	if err != nil {
+		return err
+	}
+	from, err := base.Parse(path)
+	if err != nil || from.Scheme != base.Scheme || from.Host != base.Host {
+		return fail(NoAnswer, "%s names a file that is not its own", c.Server)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, from.String(), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", c.Agent)
+	h := http.Client{Timeout: downloading, CheckRedirect: c.http.CheckRedirect}
+	resp, err := h.Do(req)
+	if err != nil {
+		return fail(NoAnswer, "%s does not answer: %v", c.Server, reason(err))
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fail(NoAnswer, "%s does not give the file (status %d)", c.Server, resp.StatusCode)
+	}
+	n, err := io.Copy(marked{w}, io.LimitReader(resp.Body, size+1))
+	var written *writeError
+	switch {
+	case errors.As(err, &written):
+		return written.error
+	case err != nil:
+		return fail(NoAnswer, "the download broke off after %d of %d bytes: %v", n, size, reason(err))
+	case n != size:
+		return fail(NoAnswer, "the download has %d bytes in place of %d", n, size)
+	}
+	return nil
+}
+
+// marked marks the errors of a writer, so that a full disk is not taken for a broken line.
+type marked struct{ io.Writer }
+type writeError struct{ error }
+
+func (m marked) Write(p []byte) (int, error) {
+	n, err := m.Writer.Write(p)
+	if err != nil {
+		return n, &writeError{err}
+	}
+	return n, nil
 }

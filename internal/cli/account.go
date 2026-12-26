@@ -31,6 +31,8 @@ func init() {
 		"use":     {"delivery use <city>", "Choose the city that every other call is about.", nil, (*call).use},
 		"status":  {"delivery status", "Your company at a glance.", []string{"city"}, (*call).status},
 		"show":    {"delivery show <data>", "Read data of the city, by the name a program uses.", []string{"city"}, (*call).show},
+		"run":     {"delivery run <file> --new", "Run a new city on this machine, with your program in it.", runOptions(), (*call).run},
+		"runner":  {"delivery runner list|clean", "The runners that were downloaded for local runs, or remove the old ones.", nil, (*call).runner},
 		"version": {"delivery version", "The version of this CLI.", nil, (*call).version},
 	}
 }

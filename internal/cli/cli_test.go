@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/oduvan/simgit-delivery-cli/internal/calls"
+	"github.com/oduvan/simgit-delivery-cli/internal/localrun/fakes"
 )
 
 const goodKey = "dlv_the-key-of-ana"
@@ -98,6 +99,8 @@ type player struct {
 	in  string
 	dir string
 	ctx context.Context
+
+	opened []string // the pages the browser got
 }
 
 func newPlayer(t *testing.T, g *game) *player {
@@ -108,8 +111,9 @@ func newPlayer(t *testing.T, g *game) *player {
 // shows a key.
 func (p *player) types(args ...string) (out, complaint string, number int) {
 	p.t.Helper()
-	var o, e strings.Builder
-	a := App{In: strings.NewReader(p.in), Out: &o, Err: &e, Env: func(n string) string { return p.env[n] }, Settings: filepath.Join(p.dir, "settings.json"), Version: "test"}
+	var o, e fakes.Screen
+	a := App{In: strings.NewReader(p.in), Out: &o, Err: &e, Env: func(n string) string { return p.env[n] }, Settings: filepath.Join(p.dir, "settings.json"), Version: "test",
+		Runners: filepath.Join(p.dir, "runners"), Environ: os.Environ(), Browser: func(address string) error { p.opened = append(p.opened, address); return nil }}
 	number = a.Run(p.ctx, args)
 	if strings.Contains(o.String()+e.String(), "dlv_") {
 		p.t.Errorf("%q shows a key:\n%s%s", args, o.String(), e.String())

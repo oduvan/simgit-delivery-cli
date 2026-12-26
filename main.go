@@ -6,14 +6,15 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
+	"runtime"
 	"runtime/debug"
 	"syscall"
 
 	"golang.org/x/term"
 
 	"github.com/oduvan/simgit-delivery-cli/internal/cli"
-	"github.com/oduvan/simgit-delivery-cli/internal/settings"
 )
 
 // version is set when a release is built.
@@ -24,12 +25,11 @@ func main() { os.Exit(run()) }
 func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	path, err := settings.Path()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "delivery: this system does not say where settings are kept:", err)
+	app := &cli.App{In: os.Stdin, Out: os.Stdout, Err: os.Stderr, Env: os.Getenv, Version: named(), Environ: os.Environ(), Browser: browser}
+	if err := app.Paths(); err != nil {
+		fmt.Fprintln(os.Stderr, "delivery: this system does not say where a program keeps its files:", err)
 		return cli.Broke
 	}
-	app := &cli.App{In: os.Stdin, Out: os.Stdout, Err: os.Stderr, Env: os.Getenv, Settings: path, Version: named()}
 	if in := int(os.Stdin.Fd()); term.IsTerminal(in) {
 		app.Secret = func() (string, error) { return secret(ctx, in) }
 	}
@@ -59,6 +59,17 @@ func secret(ctx context.Context, in int) (string, error) {
 		_ = term.Restore(in, before)
 		return "", ctx.Err()
 	}
+}
+
+// browser opens a page in the player's browser.
+func browser(address string) error {
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.Command("open", address).Run()
+	case "windows":
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", address).Run()
+	}
+	return exec.Command("xdg-open", address).Run()
 }
 
 func named() string {

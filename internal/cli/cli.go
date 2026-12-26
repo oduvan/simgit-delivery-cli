@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/oduvan/simgit-delivery-cli/internal/client"
+	"github.com/oduvan/simgit-delivery-cli/internal/runner"
 	"github.com/oduvan/simgit-delivery-cli/internal/settings"
 )
 
@@ -39,7 +40,18 @@ type App struct {
 	Env      func(string) string
 	Secret   func() (string, error) // reads a line without showing it; nil when nobody types
 	Settings string                 // where the settings are kept
+	Runners  string                 // the folder of the downloaded runners
 	Version  string
+	Environ  []string                   // what the programs of a local run get
+	Browser  func(address string) error // opens a page
+}
+
+// Paths fills in where the CLI keeps its files.
+func (a *App) Paths() (err error) {
+	if a.Settings, err = settings.Path(); err == nil {
+		a.Runners, err = runner.Folder()
+	}
+	return err
 }
 
 // ended is an error that ends a call with a number of its own. A call that said everything itself

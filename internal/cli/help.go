@@ -15,7 +15,8 @@ const everywhere = `Every call takes:
   --                 what comes after it is a value, also when it begins with --
 
 A call ends with a number: 0 it worked, 1 the CLI broke, 2 the line cannot be read, 3 the game
-refused it, 4 you are not allowed to, 5 the server could not be reached.
+refused it, 4 you are not allowed to, 5 the server could not be reached, 6 in a local run a program
+ended, 7 a local run could not have its starting point, 130 you stopped it with Ctrl-C.
 
 Instead of signing in, a program can set DELIVERY_KEY, DELIVERY_CITY and DELIVERY_SERVER.
 `
@@ -25,7 +26,7 @@ func (c *call) help() error {
 	if len(c.words) == 0 {
 		c.say("delivery is the CLI of the game Delivery.\n")
 		var rows [][]string
-		for _, name := range []string{"login", "logout", "use", "status", "show", "version"} {
+		for _, name := range []string{"login", "logout", "use", "status", "show", "run", "runner", "version"} {
 			rows = append(rows, []string{own[name].usage, own[name].text})
 		}
 		c.section("", rows)
@@ -38,8 +39,11 @@ func (c *call) help() error {
 	}
 	if o, ok := own[c.words[0]]; ok {
 		c.say("%s\n\n%s", o.usage, o.text)
-		if c.words[0] == "show" {
+		switch c.words[0] {
+		case "show":
 			c.section("\nThe data:", dataLines())
+		case "run":
+			c.section("\nIts options:", runHelp())
 		}
 		return nil
 	}

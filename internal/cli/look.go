@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/oduvan/simgit-delivery-cli/internal/calls"
 	"github.com/oduvan/simgit-delivery-cli/internal/deliveryapi"
 	"github.com/oduvan/simgit-delivery-cli/internal/show"
+	"github.com/oduvan/simgit-delivery-cli/internal/words"
 )
 
 func (c *call) asJSON(v any) error {
@@ -182,7 +182,7 @@ func (c *call) changes(params map[string]any) error {
 		} else {
 			for _, t := range got.Ticks {
 				for _, e := range t.Events {
-					c.say("tick %-6s %s", number(t.Tick), says(e))
+					c.say("tick %-6s %s", number(t.Tick), words.Event(e))
 				}
 			}
 		}
@@ -202,25 +202,4 @@ func (c *call) changes(params map[string]any) error {
 		}
 		since = max(since, got.Newest)
 	}
-}
-
-// says is an event as a sentence, from the table. An event this version of the CLI does not know is
-// shown with its fields.
-func says(e deliveryapi.Event) string {
-	text, _ := json.Marshal(e)
-	fields := map[string]any{}
-	dec := json.NewDecoder(strings.NewReader(string(text)))
-	dec.UseNumber()
-	_ = dec.Decode(&fields)
-	i := slices.IndexFunc(calls.Events, func(x calls.Event) bool { return x.Name == e.Name })
-	if i < 0 {
-		delete(fields, "name")
-		text, _ := json.Marshal(fields)
-		return show.Clean(e.Name + " " + string(text))
-	}
-	said := calls.Events[i].Says
-	for name, v := range fields {
-		said = strings.ReplaceAll(said, "{"+name+"}", fmt.Sprint(v))
-	}
-	return show.Clean(said)
 }

@@ -1,0 +1,138 @@
+package localrun
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/oduvan/simgit-delivery-cli/internal/deliveryapi"
+	"github.com/oduvan/simgit-delivery-cli/internal/show"
+)
+
+// count asks the city for its tick and for the cash of every company, while it still answers. It
+// stands still for that, or the numbers would be of different ticks.
+func (r *run) count() {
+	page, err := url.Parse(*r.ready.Address)
+	if err != nil {
+		return
+	}
+	client := http.Client{Timeout: 5 * time.Second}
+	ask := func(method, at, company, body string, into any) bool {
+		where := url.URL{Scheme: page.Scheme, Host: page.Host, Path: at, RawQuery: url.Values{"company": {company}}.Encode()}
+		req, err := http.NewRequest(method, where.String(), strings.NewReader(body))
+		if err != nil {
+			return false
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			return false
+		}
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(into) == nil
+	}
+	if !ask(http.MethodPost, "/api/run", "", `{"paused":true}`, &deliveryapi.LocalRun{}) {
+		return
+	}
+	city := "/api/cities/" + path.Base(page.Path) + "/data/"
+	var now deliveryapi.City
+	if ask(http.MethodGet, city+"city", "", "", &now) {
+		r.summary.Tick = now.Tick
+	}
+	for i := range r.summary.Programs {
+		var me deliveryapi.Me
+		if ask(http.MethodGet, city+"me", r.ready.Programs[i].Company, "", &me) {
+			r.summary.Programs[i].Cash = &me.Cash
+		}
+	}
+}
+
+// Text is the summary for a person.
+func (s Summary) Text() string {
+	var b strings.Builder
+	b.WriteString("\nThe run ended at tick " + number(s.Tick) + ": " + s.Why + ".\n")
+	b.WriteString(s.From + " · seed " + show.Clean(s.Seed) + " · rules version " + number(s.Rules))
+	if s.Fingerprint != "" {
+		b.WriteString(" · fingerprint " + show.Clean(s.Fingerprint))
+	}
+	b.WriteString("\n")
+	rows := [][]string{{"program", "company", "commands", "refused", "cash"}}
+	for _, p := range s.Programs {
+		cash := "–"
+		if p.Cash != nil {
+			cash = number(*p.Cash)
+		}
+		rows = append(rows, []string{show.Clean(p.Name), show.Clean(p.Company), number(int64(p.Commands)), number(int64(p.Refused)), cash})
+	}
+	show.Table(&b, rows, []bool{false, false, true, true, true}, "")
+	return b.String()
+}
+
+func number(n int64) string {
+	text, _ := json.Marshal(n)
+	return show.Number(string(text))
+}
+
+// lines passes on what a program prints, whole lines at a time and with its name in front.
+type lines struct {
+	mu    sync.Mutex
+	to    io.Writer
+	front string
+	begun []byte
+}
+
+func (l *lines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.begun = append(l.begun, p...)
+	end := bytes.LastIndexByte(l.begun, '\n') + 1
+	if end == 0 && len(l.begun) < 1<<16 {
+		return len(p), nil
+	}
+	if end == 0 {
+		end = len(l.begun)
+	}
+	err := l.pass(l.begun[:end])
+	l.begun = append([]byte(nil), l.begun[end:]...)
+	return len(p), err
+}
+
+func (l *lines) pass(text []byte) error {
+	var out []byte
+	for _, line := range bytes.Split(bytes.TrimSuffix(text, []byte("\n")), []byte("\n")) {
+		out = append(append(append(out, l.front...), line...), '\n')
+	}
+	_, err := l.to.Write(out)
+	return err
+}
+
+// flush passes on the last line, which has no end.
+func (l *lines) flush() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.begun) > 0 {
+		_ = l.pass(l.begun)
+		l.begun = nil
+	}
+}
+
+// value is a variable of an environment. The last one counts.
+func value(env []string, name string) string {
+	for _, pair := range slices.Backward(env) {
+		if v, ok := strings.CutPrefix(pair, name+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+func without(env []string, name string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(pair string) bool { return strings.HasPrefix(pair, name+"=") })
+}

@@ -333,6 +333,8 @@ type LiveMessage struct {
 	Tick *TickChange `json:"tick,omitempty"`
 	// True when the city sleeps: no tick comes until one of its players opens it or sends a command. The next tick says that it is awake again.
 	Asleep *bool `json:"asleep,omitempty"`
+	// In the first message of a local run: which run it is. A page that opens its line again names it, because another run may stand at the same address by then.
+	Run *string `json:"run,omitempty"`
 }
 
 // Error is a shape of the API. The answer to a request that cannot be done, with the HTTP status that fits it. A refused command is not an error: it is a CommandAnswer.
@@ -808,13 +810,9 @@ const DataCity = "city"
 // Its type is []MyCar.
 const DataMeCars = "me.cars"
 
-// DataMap names the readable data "map". The map: nodes, roads, districts, items, businesses and the start place.
+// DataCityMap names the readable data "city.map". The map: nodes, roads, districts, items, businesses and the start place.
 // Its type is Map.
-const DataMap = "map"
-
-// DataPositions names the readable data "positions". Every car's company and position.
-// Its type is []Position.
-const DataPositions = "positions"
+const DataCityMap = "city.map"
 
 // DataMe names the readable data "me". The company's own data: cash, cars and drivers.
 // Private: only the company it belongs to can read it.
