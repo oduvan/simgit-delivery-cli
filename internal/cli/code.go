@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -203,28 +204,68 @@ func (c *call) codeCheck(params map[string]any) error {
 	return nil
 }
 
-const (
-	// mostCode is how much code the game takes in one request.
-	mostCode = 1 << 20
-	// codeFiles are the endings of the files that are sent.
-	codeFiles = ".py"
-)
+// mostCode is how much code the game takes in one request.
+const mostCode = 1 << 20
 
-// readCode reads the code files of a folder, or one file. Hidden folders, Python environments and
-// node_modules are left out, because they are no part of a program.
+// isCodeFile says whether a file is code of a program in Python or in Go. The tests of a Go program are
+// no part of it.
+func isCodeFile(name string) bool {
+	switch filepath.Ext(name) {
+	case ".py":
+		return true
+	case ".go":
+		return !strings.HasSuffix(name, "_test.go")
+	}
+	return name == "go.mod"
+}
+
+// embeds finds the files that Go code puts into its program: the lines //go:embed name its patterns.
+// Without these files the program does not build. The name of the file has the folders in front.
+func embeds(name, text string) (patterns []string) {
+	if filepath.Ext(name) != ".go" {
+		return nil
+	}
+	for line := range strings.Lines(text) {
+		named, ok := strings.CutPrefix(line, "//go:embed ")
+		if !ok {
+			continue
+		}
+		for _, pattern := range strings.Fields(named) {
+			pattern = strings.TrimPrefix(strings.Trim(pattern, "\"`"), "all:")
+			patterns = append(patterns, path.Join(path.Dir(name), pattern))
+		}
+	}
+	return patterns
+}
+
+// embedded says whether a file, or a folder above it, is what one of the patterns names.
+func embedded(patterns []string, name string) bool {
+	return slices.ContainsFunc(patterns, func(pattern string) bool {
+		for at := name; at != "."; at = path.Dir(at) {
+			if ok, _ := path.Match(pattern, at); ok {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// readCode reads the code files of a folder, or one file. Hidden folders, Python environments,
+// node_modules and vendor are left out, because they are no part of a program. What Go code embeds is
+// sent with it.
 func readCode(from string) ([]deliveryapi.CodeFile, error) {
 	at, err := os.Stat(from)
 	if err != nil {
 		return nil, badLine("%q cannot be read: %v", from, why(err))
 	}
 	files, size := []deliveryapi.CodeFile{}, 0
-	add := func(path, name string) error {
-		text, err := os.ReadFile(path)
+	add := func(at, name string) error {
+		text, err := os.ReadFile(at)
 		if err != nil {
-			return badLine("%q cannot be read: %v", path, why(err))
+			return badLine("%q cannot be read: %v", at, why(err))
 		}
 		if !utf8.Valid(text) {
-			return badLine("%q is not UTF-8 text, so it cannot be sent to be checked", path)
+			return badLine("%q is not UTF-8 text, so it cannot be sent to be checked", at)
 		}
 		if size += len(text); size > mostCode {
 			return badLine("the code in %q is larger than 1 MB, and the game checks no more at once. Name the folder of your program", from)
@@ -232,33 +273,53 @@ func readCode(from string) ([]deliveryapi.CodeFile, error) {
 		files = append(files, deliveryapi.CodeFile{Name: name, Text: string(text)})
 		return nil
 	}
+	var patterns, others []string
 	if !at.IsDir() {
 		if at.Size() > mostCode {
 			return nil, badLine("%q is larger than 1 MB, and the game checks no more at once", from)
 		}
-		return files, add(from, filepath.Base(from))
+		err := add(from, filepath.Base(from))
+		if module := filepath.Join(filepath.Dir(from), "go.mod"); err == nil && filepath.Ext(from) == ".go" && isFile(module) {
+			err = add(module, "go.mod") // no Go code builds without it
+		}
+		return files, err
 	}
-	err = filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(from, func(at string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return badLine("%q cannot be read: %v", path, why(err))
+			return badLine("%q cannot be read: %v", at, why(err))
 		}
 		if d.IsDir() {
-			if path != from && noCode(path, d.Name()) {
+			if at != from && noCode(at, d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() || filepath.Ext(path) != codeFiles || strings.HasPrefix(d.Name(), ".") {
+		if !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".") {
 			return nil
 		}
-		name, err := filepath.Rel(from, path)
+		name, err := filepath.Rel(from, at)
 		if err != nil {
 			return err
 		}
-		return add(path, filepath.ToSlash(name))
+		if name = filepath.ToSlash(name); !isCodeFile(d.Name()) {
+			others = append(others, name)
+			return nil
+		}
+		if err := add(at, name); err != nil {
+			return err
+		}
+		patterns = append(patterns, embeds(name, files[len(files)-1].Text)...)
+		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	for _, name := range others {
+		if embedded(patterns, name) {
+			if err := add(filepath.Join(from, filepath.FromSlash(name)), name); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if len(files) == 0 {
 		return nil, badLine("there is no code in %q", from)
@@ -267,11 +328,16 @@ func readCode(from string) ([]deliveryapi.CodeFile, error) {
 }
 
 func noCode(path, name string) bool {
-	if strings.HasPrefix(name, ".") || slices.Contains([]string{"node_modules", "__pycache__"}, name) {
+	if strings.HasPrefix(name, ".") || slices.Contains([]string{"node_modules", "__pycache__", "vendor"}, name) {
 		return true
 	}
 	_, err := os.Lstat(filepath.Join(path, "pyvenv.cfg")) // it marks a Python environment
 	return err == nil
+}
+
+func isFile(name string) bool {
+	info, err := os.Stat(name)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // why is an error of the system without the path, which the sentence names already.

@@ -171,7 +171,8 @@ func TestCheckingCode(t *testing.T) {
 	g.last()
 
 	p.fails(BadLine, "cannot be read", "code", "check", "nowhere")
-	p.fails(BadLine, "too much", "code", "check", ".", "main.py")
+	p.fails(BadLine, "too much", "code", "check", ".", "python", "main.py")
+	p.fails(BadLine, "language must be one of python, go", "code", "check", ".", "cobol")
 	p.fails(BadLine, "there is no code in", "code", "check", folder(t, map[string]string{"README.md": ""}))
 	p.fails(BadLine, "not UTF-8", "code", "check", folder(t, map[string]string{"main.py": "\xff"}))
 	p.fails(BadLine, "larger than 1 MB", "code", "check", folder(t, map[string]string{"a.py": strings.Repeat("x", 600_000), "b.py": strings.Repeat("x", 600_000)}))
@@ -181,8 +182,37 @@ func TestCheckingCode(t *testing.T) {
 	if seen := g.last(); len(seen) != 0 {
 		t.Errorf("the server was asked all the same: %+v", seen)
 	}
-	if out := p.works("help", "code"); !strings.Contains(out, "delivery code check [folder]") || !strings.Contains(out, "one file") || !strings.Contains(out, "--errors") {
+	if out := p.works("help", "code"); !strings.Contains(out, "delivery code check [folder] [language]") || !strings.Contains(out, "one file") || !strings.Contains(out, "--errors") {
 		t.Errorf("the help says\n%s", out)
+	}
+}
+
+// TestCheckingGoCode: what a Go program needs to build is sent, and nothing else.
+func TestCheckingGoCode(t *testing.T) {
+	g := newGame(t)
+	p := signedIn(t, g)
+	g.set(checkRoute, `{"accepted":true}`)
+	const text = "package main\n\n//go:embed plan.txt \"web\" all:data/*.csv\nvar all embed.FS\n"
+	dir := folder(t, map[string]string{"go.mod": "module x\n", "main.go": text, "main_test.go": "no", "lib/a.go": "package lib\n//go:embed b.txt\n",
+		"lib/b.txt": "b", "b.txt": "no", "plan.txt": "p", "web/a/b.html": "h", "data/x.csv": "1", "data/x.txt": "no", "vendor/y/y.go": "no", "go.sum": "no"})
+	sent := func(words ...string) (names []string, body map[string]any) {
+		t.Helper()
+		g.last()
+		p.works(append([]string{"code", "check"}, words...)...)
+		body = g.last()[0].body
+		for _, f := range body["files"].([]any) {
+			names = append(names, f.(map[string]any)["name"].(string))
+		}
+		return names, body
+	}
+	if got, body := sent(dir); !reflect.DeepEqual(got, []string{"go.mod", "lib/a.go", "main.go", "data/x.csv", "lib/b.txt", "plan.txt", "web/a/b.html"}) || body["language"] != nil {
+		t.Errorf("the server gets %v in %v", got, body["language"])
+	}
+	if got, body := sent(filepath.Join(dir, "main.go"), "--language", "go"); !reflect.DeepEqual(got, []string{"main.go", "go.mod"}) || body["language"] != "go" {
+		t.Errorf("of one file the server gets %v in %v", got, body["language"])
+	}
+	if got, _ := sent(filepath.Join(dir, "lib", "a.go")); !reflect.DeepEqual(got, []string{"a.go"}) {
+		t.Errorf("of one file without a go.mod the server gets %v", got)
 	}
 }
 

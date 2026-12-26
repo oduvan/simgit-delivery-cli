@@ -76,6 +76,7 @@ var Operations = []Call{
 	}},
 	{Name: "check_code", Words: []string{"code", "check"}, Thing: "", Text: "Ask whether this code would be accepted, without pushing it. Nothing is kept, and nothing runs. The whole request may have 1 MB.", Answer: deliveryapi.CodeCheck{}, Params: []Param{
 		{Name: "files", Kind: "files", Text: "Every file of the code."},
+		{Name: "language", Kind: "enum", Text: "The language of the program. Left out, it is the one whose start file is there: main.py or main.go.", Values: []string{"python", "go"}, Optional: true},
 	}},
 	{Name: "changes", Words: []string{"changes"}, Thing: "", Text: "Get the events and the changed data since a tick. When nothing is newer, the server waits up to 20 seconds for the next tick. At most 100 ticks come in one answer.", Answer: deliveryapi.Changes{}, Params: []Param{
 		{Name: "since", Kind: "int", Text: "The last tick the caller has seen."},

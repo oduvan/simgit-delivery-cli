@@ -400,7 +400,7 @@ type ProgramStatus struct {
 	// Its name, such as ana-k/cars.
 	Repository string `json:"repository"`
 	// The language of its program.
-	// One of: python.
+	// One of: python, go.
 	Language string `json:"language"`
 	// Its main branch. A push to another branch does nothing. Left out until the game has looked at the repository.
 	Branch *string `json:"branch,omitempty"`
@@ -476,7 +476,7 @@ type ProgramError struct {
 
 // CodeFile is a shape of the API. One file of code.
 type CodeFile struct {
-	// Its name with its folders, from the top of the repository, such as main.py or roads/plan.py.
+	// Its name with its folders, from the top of the repository, such as main.py or roads/plan.go.
 	Name string `json:"name"`
 	// What is in it.
 	Text string `json:"text"`
@@ -502,12 +502,21 @@ type RepositoryList struct {
 	Repositories []RepositoryEntry `json:"repositories"`
 	// The page of GitHub where the player gives access to more. Empty when repositories cannot be connected here.
 	Access string `json:"access"`
-	// The page of GitHub where a repository is made from the starter. A page may add &name= with a name. Left out when this server knows no starter.
-	Create *string `json:"create,omitempty"`
+	// Where a repository is made from a starter, at most one for each language. Empty when this server knows no starter.
+	Starters []Starter `json:"starters"`
 	// The languages a program can be written in.
 	Languages []string `json:"languages"`
 	// How many repositories a company may have.
 	Most int64 `json:"most"`
+}
+
+// Starter is a shape of the API. The starter of one language.
+type Starter struct {
+	// The language.
+	// One of: python, go.
+	Language string `json:"language"`
+	// The page of GitHub where a repository is made from it. A page may add &name= with a name.
+	Create string `json:"create"`
 }
 
 // RepositoryEntry is a shape of the API. One repository of the player.
@@ -533,7 +542,7 @@ type ConnectRepository struct {
 	// The number of the repository on GitHub.
 	Repository string `json:"repository"`
 	// The language of its program.
-	// One of: python.
+	// One of: python, go.
 	Language string `json:"language"`
 	// The repository of the company whose place it takes. That one is taken away in the same step.
 	Instead *string `json:"instead,omitempty"`
@@ -640,6 +649,8 @@ type RunnerMessage struct {
 	Programs []RunnerLine `json:"programs,omitempty"`
 	// ready: the folder with the Python client library that fits this runner. It belongs into PYTHONPATH.
 	Python *string `json:"python,omitempty"`
+	// ready: the folder with the Go client library that fits this runner. The go.mod of a build puts it in the place of the library's own module.
+	Go *string `json:"go,omitempty"`
 	// program, event, command, log and program_error: the company of the program.
 	Company *string `json:"company,omitempty"`
 	// Every type but ready and error: the tick the city is at.
@@ -959,6 +970,9 @@ const OperationCheckCode = "check_code"
 type CheckCodeParams struct {
 	// Every file of the code.
 	Files []CodeFile `json:"files"`
+	// The language of the program. Left out, it is the one whose start file is there: main.py or main.go.
+	// One of: python, go.
+	Language *string `json:"language,omitempty"`
 }
 
 // OperationChanges is the operation "changes". Get the events and the changed data since a tick. When nothing is newer, the server waits up to 20 seconds for the next tick. At most 100 ticks come in one answer.
