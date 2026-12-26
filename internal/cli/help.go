@@ -1,0 +1,114 @@
+package cli
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/oduvan/simgit-delivery-cli/internal/calls"
+	"github.com/oduvan/simgit-delivery-cli/internal/show"
+)
+
+const everywhere = `Every call takes:
+  --city <city>      another city than the one you chose, by its name or its id
+  --server <address> another server than the game's
+  --json             the answer as data, one line of JSON
+  --                 what comes after it is a value, also when it begins with --
+
+A call ends with a number: 0 it worked, 1 the CLI broke, 2 the line cannot be read, 3 the game
+refused it, 4 you are not allowed to, 5 the server could not be reached.
+
+Instead of signing in, a program can set DELIVERY_KEY, DELIVERY_CITY and DELIVERY_SERVER.
+`
+
+// help writes how every call is typed, or everything about the calls that begin with some words.
+func (c *call) help() error {
+	if len(c.words) == 0 {
+		c.say("delivery is the CLI of the game Delivery.\n")
+		var rows [][]string
+		for _, name := range []string{"login", "logout", "use", "status", "show", "version"} {
+			rows = append(rows, []string{own[name].usage, own[name].text})
+		}
+		c.section("", rows)
+		commands, other := lines(table()[:len(calls.Commands)]), lines(table()[len(calls.Commands):])
+		c.section("Commands: they change the city. Each takes --reason <text>.", commands)
+		c.section("Everything else:", append(other, []string{"delivery memory list", "All values of the company's memory."}))
+		c.section("Data for delivery show:", dataLines())
+		c.say("%s\nMore about one call: delivery help <call>", everywhere)
+		return nil
+	}
+	if o, ok := own[c.words[0]]; ok {
+		c.say("%s\n\n%s", o.usage, o.text)
+		if c.words[0] == "show" {
+			c.section("\nThe data:", dataLines())
+		}
+		return nil
+	}
+	found := matching(c.words)
+	if len(found) == 0 {
+		return badLine("there is no call %q. All of them: delivery help", strings.Join(c.words, " "))
+	}
+	for i, t := range found {
+		if i > 0 {
+			c.say("")
+		}
+		c.say("%s\n  %s", Usage(t), t.Text)
+		if more := special[t.Name].more; more != "" {
+			c.say("  %s", more)
+		}
+		var rows [][]string
+		for _, p := range t.Params {
+			text := p.Text
+			if len(p.Values) > 0 {
+				text += " One of: " + strings.Join(p.Values, ", ") + "."
+			}
+			rows = append(rows, []string{"<" + p.Name + ">", text})
+		}
+		if len(rows) > 0 {
+			var b strings.Builder
+			show.Table(&b, rows, nil, "    ")
+			c.say("%s", strings.TrimRight(b.String(), "\n"))
+		}
+	}
+	return nil
+}
+
+func dataLines() [][]string {
+	var rows [][]string
+	for _, d := range calls.Data {
+		rows = append(rows, []string{d.Name, d.Text})
+	}
+	return rows
+}
+
+func lines(of []calls.Call) [][]string {
+	rows := make([][]string, len(of))
+	for i, t := range of {
+		rows[i] = []string{Usage(t), t.Text}
+	}
+	return rows
+}
+
+func (c *call) section(title string, rows [][]string) {
+	if title != "" {
+		c.say("%s", title)
+	}
+	var b strings.Builder
+	show.Table(&b, rows, nil, "  ")
+	c.say("%s", b.String())
+}
+
+// matching are the calls whose name begins with these words. The id of a thing may stand among
+// them.
+func matching(words []string) []calls.Call {
+	var found []calls.Call
+	for _, t := range table() {
+		for _, typed := range [][]string{words, slices.Delete(slices.Clone(words), min(1, len(words)-1), min(2, len(words)))} {
+			n := min(len(typed), len(t.Words))
+			if n > 0 && slices.EqualFunc(typed[:n], t.Words[:n], func(a, b string) bool { return word(a) == b }) {
+				found = append(found, t)
+				break
+			}
+		}
+	}
+	return found
+}

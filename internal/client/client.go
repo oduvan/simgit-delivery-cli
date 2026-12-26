@@ -1,0 +1,200 @@
+// Package client sends requests to a server of the game. Its one promise: an answer is what the
+// game said, whole, or it is an error that says what went wrong.
+package client
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// Why says what kind of error it is. Each kind has its own number when a call ends.
+type Why int
+
+const (
+	// Wrong: the server cannot read the request, or it names something that is not there.
+	Wrong Why = iota + 1
+	// NotAllowed: no key, a key that is not valid any more, or no right to do it.
+	NotAllowed
+	// NoAnswer: the server could not be reached, or did not give an answer of the game.
+	NoAnswer
+)
+
+// Error is a request that was not answered with what was asked for.
+type Error struct {
+	Why      Why
+	Sentence string
+}
+
+func (e *Error) Error() string { return e.Sentence }
+
+func fail(why Why, format string, args ...any) error {
+	return &Error{Why: why, Sentence: fmt.Sprintf(format, args...)}
+}
+
+const (
+	// A request for what changed waits up to 20 seconds on the server.
+	timeout = 45 * time.Second
+	largest = 64 << 20 // bytes of an answer. The map of a large city is far below it
+	// tries is how often a command goes out when its answer gets lost. The server does it only
+	// once, because each time it carries the same sender's id.
+	tries = 3
+)
+
+// Client talks to one server.
+type Client struct {
+	Server string // its address as Address gives it
+	Key    string // the access key for this server, or nothing
+	Agent  string // what the client calls itself
+	Pause  time.Duration
+	http   http.Client
+}
+
+// New returns a client for a server.
+func New(server, key, agent string) *Client {
+	return &Client{Server: server, Key: key, Agent: agent, Pause: time.Second, http: http.Client{
+		Timeout: timeout,
+		// A key goes to the server it was made for. No answer can send it elsewhere.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+}
+
+// Address reads the address of a server: the scheme, the host and the port, and nothing else. An
+// address without a scheme is https.
+func Address(text string) (string, error) {
+	if !strings.Contains(text, "://") {
+		text = "https://" + text
+	}
+	u, err := url.Parse(text)
+	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", fail(Wrong, "this is not the address of a server. It looks like https://delivery.simgit.io")
+	}
+	return u.Scheme + "://" + strings.ToLower(u.Host), nil
+}
+
+// own says whether an address is on this machine. What goes there passes no foreign network.
+func own(server string) bool {
+	u, err := url.Parse(server)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
+}
+
+// SenderID makes an id for one command or one operation.
+func SenderID() string {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b) // it never fails on a system Go supports
+	return "cli-" + hex.EncodeToString(b)
+}
+
+// Get asks for something, and returns the answer as it came.
+func (c *Client) Get(ctx context.Context, path string) (json.RawMessage, error) {
+	return c.once(ctx, http.MethodGet, path, nil, "")
+}
+
+// Send sends a command or an operation. When its answer gets lost, it goes out again with the same
+// sender's id, and the game does it only once.
+func (c *Client) Send(ctx context.Context, path string, body any) (json.RawMessage, error) {
+	text, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	sender := SenderID()
+	for try := 1; ; try++ {
+		answer, err := c.once(ctx, http.MethodPost, path, text, sender)
+		var e *Error
+		if err == nil || !errors.As(err, &e) || e.Why != NoAnswer || try == tries || ctx.Err() != nil {
+			return answer, err
+		}
+		select {
+		case <-time.After(c.Pause):
+		case <-ctx.Done():
+			return nil, err
+		}
+	}
+}
+
+func (c *Client) once(ctx context.Context, method, path string, body []byte, sender string) (json.RawMessage, error) {
+	if c.Key != "" && strings.HasPrefix(c.Server, "http://") && !own(c.Server) {
+		return nil, fail(NotAllowed, "%s is not https, and anybody on the way could read the access key. It was not sent", c.Server)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.Server+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", c.Agent)
+	if c.Key != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Key)
+	}
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Delivery-Sender-Id", sender)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fail(NoAnswer, "%s does not answer: %v", c.Server, reason(err))
+	}
+	defer func() { _ = resp.Body.Close() }()
+	text, err := io.ReadAll(io.LimitReader(resp.Body, largest+1))
+	if err != nil {
+		return nil, fail(NoAnswer, "the answer of %s broke off: %v", c.Server, reason(err))
+	}
+	if len(text) > largest {
+		return nil, fail(NoAnswer, "the answer of %s is far too large for an answer of the game", c.Server)
+	}
+	// A web server in front of the game answers with a page of its own when the game is away.
+	kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if kind != "application/json" || !json.Valid(text) {
+		return nil, fail(NoAnswer, "%s gave no answer of the game (status %d). It may be starting again, or this is not a server of Delivery", c.Server, resp.StatusCode)
+	}
+	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
+		return text, nil
+	}
+	return nil, refused(resp.StatusCode, text, c.Server)
+}
+
+// refused turns an error of the game into ours. Its sentence is written for a person.
+func refused(status int, text []byte, server string) error {
+	var said struct {
+		Error string `json:"error"`
+	}
+	_ = json.Unmarshal(text, &said)
+	why := NoAnswer
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		why = NotAllowed
+	case status == http.StatusTooManyRequests:
+	case status >= 400 && status < 500:
+		why = Wrong
+	}
+	if said.Error == "" {
+		return fail(why, "%s answered with the status %d and no reason", server, status)
+	}
+	return fail(why, "%s", said.Error)
+}
+
+// reason is what went wrong on the way, without the address: a call already says which server.
+func reason(err error) error {
+	var u *url.Error
+	if errors.As(err, &u) {
+		if u.Timeout() {
+			return fmt.Errorf("nothing came within %v", timeout)
+		}
+		return u.Err
+	}
+	return err
+}

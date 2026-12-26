@@ -1,0 +1,79 @@
+package cli
+
+import (
+	"slices"
+	"strings"
+)
+
+// options are the parts of a line that begin with --, each with the values it was given.
+type options map[string][]string
+
+func (o options) has(name string) bool { return len(o[name]) > 0 }
+
+func (o options) last(name string) string {
+	if v := o[name]; len(v) > 0 {
+		return v[len(v)-1]
+	}
+	return ""
+}
+
+// switches are the options that stand alone. After every other one comes its value.
+var switches = []string{"json", "help", "follow", "new", "paused", "open", "debug", "offline", "quiet"}
+
+// split takes a line apart into its options and all other words. Options can stand anywhere. Only
+// what begins with -- is one, so -5 is a value, and after a -- alone everything is.
+func split(args []string) ([]string, options, error) {
+	var words []string
+	given := options{}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return append(words, args[i+1:]...), given, nil
+		}
+		if arg == "-h" {
+			arg = "--help"
+		}
+		if !strings.HasPrefix(arg, "--") {
+			words = append(words, arg)
+			continue
+		}
+		name, value, hasValue := strings.Cut(arg[2:], "=")
+		if slices.Contains(switches, name) {
+			if hasValue {
+				return nil, given, badLine("--%s stands alone, without a value", name)
+			}
+			value = "yes"
+		} else if !hasValue {
+			if i++; i == len(args) {
+				return nil, given, badLine("--%s needs a value after it", name)
+			}
+			value = args[i]
+		}
+		given[name] = append(given[name], value)
+	}
+	return words, given, nil
+}
+
+// allows refuses an option that this call does not have. Nothing that was typed is passed over in
+// silence.
+func (c *call) allows(names []string) error {
+	var unknown []string
+	for name := range c.options {
+		if !slices.Contains(names, name) {
+			unknown = append(unknown, "--"+name)
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	slices.Sort(unknown)
+	return badLine("this call has no %s. If it is a value, put -- before it", strings.Join(unknown, " and no "))
+}
+
+// most refuses a line with more words than a call takes.
+func (c *call) most(n int, usage string) error {
+	if len(c.words) > n {
+		return badLine("%q is too much. It is typed like this: %s", c.words[n], usage)
+	}
+	return nil
+}
