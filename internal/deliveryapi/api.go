@@ -261,7 +261,7 @@ type Subscription struct {
 // SocketMessage is a shape of the API. One line on the socket between a program and the server. Its type says which message it is, and only the fields of that type are there.
 type SocketMessage struct {
 	// Which message it is.
-	// One of: hello, ready, event, read, command, operation, answer, done.
+	// One of: hello, ready, event, read, command, operation, answer, done, error.
 	Type string `json:"type"`
 	// hello: the company this socket belongs to.
 	Company *string `json:"company,omitempty"`
@@ -273,7 +273,7 @@ type SocketMessage struct {
 	Tick *int64 `json:"tick,omitempty"`
 	// ready: the events the program subscribes to.
 	Events []Subscription `json:"events,omitempty"`
-	// event and done: the number of the event, from 1 on this socket.
+	// event and done: the number of the event, from 1 on this socket. error: the event whose handler failed, when it was one.
 	Number *int64 `json:"number,omitempty"`
 	// event: the event, with only its own data.
 	Event *Event `json:"event,omitempty"`
@@ -283,17 +283,19 @@ type SocketMessage struct {
 	Name *string `json:"name,omitempty"`
 	// command and operation: the parameters. A command's reason is among them, as reason.
 	Params json.RawMessage `json:"params,omitempty"`
-	// command: the file of the code that sent it.
+	// command: the file of the code that sent it. error: the file of the player's code where it happened, when that is known.
 	File *string `json:"file,omitempty"`
-	// command: the line of the code that sent it.
+	// command: the line of the code that sent it. error: the line where it happened.
 	Line *int64 `json:"line,omitempty"`
+	// error: true when the program ends with this error.
+	Ends *bool `json:"ends,omitempty"`
 	// answer to a command: whether it was accepted.
 	Accepted *bool `json:"accepted,omitempty"`
 	// answer to an accepted command: its command id.
 	CommandID *string `json:"command_id,omitempty"`
 	// answer: the refusal code of a command, or the code of an operation that cannot be done.
 	Code *string `json:"code,omitempty"`
-	// answer: a sentence, when the message could not be done.
+	// answer: a sentence, when the message could not be done. error: what went wrong in the program, as its language prints it.
 	Error *string `json:"error,omitempty"`
 	// answer to a read or an operation: its value, in the shape its name says.
 	Value json.RawMessage `json:"value,omitempty"`
@@ -473,8 +475,8 @@ type RunnerProgram struct {
 
 // RunnerMessage is a shape of the API. One line on the output of the runner. Its type says which message it is, and only the fields of that type are there.
 type RunnerMessage struct {
-	// Which message it is. ready: the city is there and waits for its programs. program: a program came or went away. event: a program was told an event. command: a program sent a command. log: a program wrote a line into its log. finished: the run reached its last tick, and pauses. error: the runner cannot go on, and ends.
-	// One of: ready, program, event, command, log, finished, error.
+	// Which message it is. ready: the city is there and waits for its programs. program: a program came or went away. event: a program was told an event. command: a program sent a command. log: a program wrote a line into its log. program_error: something went wrong in a program. finished: the run reached its last tick, and pauses. error: the runner cannot go on, and ends.
+	// One of: ready, program, event, command, log, program_error, finished, error.
 	Type string `json:"type"`
 	// ready: the address of the city page, for a browser on this machine.
 	Address *string `json:"address,omitempty"`
@@ -488,7 +490,7 @@ type RunnerMessage struct {
 	Programs []RunnerLine `json:"programs,omitempty"`
 	// ready: the folder with the Python client library that fits this runner. It belongs into PYTHONPATH.
 	Python *string `json:"python,omitempty"`
-	// program, event, command and log: the company of the program.
+	// program, event, command, log and program_error: the company of the program.
 	Company *string `json:"company,omitempty"`
 	// Every type but ready and error: the tick the city is at.
 	Tick *int64 `json:"tick,omitempty"`
@@ -500,13 +502,13 @@ type RunnerMessage struct {
 	Name *string `json:"name,omitempty"`
 	// command: its parameters, with its reason among them.
 	Params json.RawMessage `json:"params,omitempty"`
-	// command: the file of the code that sent it.
+	// command: the file of the code that sent it. program_error: the file where it happened, when that is known.
 	File *string `json:"file,omitempty"`
-	// command: the line of the code that sent it.
+	// command: the line of the code that sent it. program_error: the line where it happened.
 	Line *int64 `json:"line,omitempty"`
 	// command: the answer it got.
 	Answer *CommandAnswer `json:"answer,omitempty"`
-	// log: the line. error: a sentence that says what is wrong.
+	// log: the line. program_error: what went wrong, as the language of the program prints it. error: a sentence that says what is wrong.
 	Text *string `json:"text,omitempty"`
 	// finished: the fingerprint of the city. Two runs with the same fingerprint at the same tick ended with the same city.
 	Fingerprint *string `json:"fingerprint,omitempty"`

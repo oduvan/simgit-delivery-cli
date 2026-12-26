@@ -71,7 +71,8 @@ type Count struct {
 	Company  string `json:"company_name"`
 	Commands int    `json:"commands"`
 	Refused  int    `json:"refused"`
-	Cash     *int64 `json:"cash"` // missing when the city could not say it any more
+	Errors   int    `json:"errors"` // mistakes in the program: in a handler, in a thread, or the one that ended it
+	Cash     *int64 `json:"cash"`   // missing when the city could not say it any more
 }
 
 // BadStart is an error of what the runner was given, such as a setting that is not allowed.
@@ -82,6 +83,7 @@ var (
 	starting = 30 * time.Second // how long the runner may take to have the city
 	leaving  = 2 * time.Second  // how long a program may take to end by itself, and then after Ctrl-C
 	closing  = 10 * time.Second // the same for the runner
+	settling = time.Second      // how long the last word of a program that ended may take
 )
 
 type run struct {
@@ -392,11 +394,15 @@ func over(p *program) bool {
 
 func (r *run) follow(ctx context.Context, c *city, programs []*program, ended <-chan ending) error {
 	left := map[string]<-chan time.Time{} // programs that closed their socket and still run
+	crashed := ""                         // the company whose program ended, while its last word is on its way
+	var settled <-chan time.Time
 	for {
 		var gone <-chan time.Time
 		var who string
-		for company, late := range left {
-			who, gone = company, late
+		if crashed == "" {
+			for company, late := range left {
+				who, gone = company, late
+			}
 		}
 		select {
 		case m, ok := <-c.messages:
@@ -427,6 +433,8 @@ func (r *run) follow(ctx context.Context, c *city, programs []*program, ended <-
 					} else {
 						r.tell(m, "it has ended, and the city waits. Start it again the same way")
 					}
+				} else if !*m.Here && *m.Company == crashed {
+					return nil
 				} else if !*m.Here {
 					left[*m.Company] = time.After(leaving)
 				} else {
@@ -436,7 +444,18 @@ func (r *run) follow(ctx context.Context, c *city, programs []*program, ended <-
 				r.happened(m)
 			}
 		case e := <-ended:
+			if crashed != "" {
+				break // the first one ended the run
+			}
 			r.crashed(e.program, how(e.err))
+			if company := r.ready.Programs[e.program].Company; left[company] == nil && ctx.Err() == nil {
+				// Its error comes over the runner, and may still be on its way. The runner says that
+				// the program is gone when it has said all else.
+				crashed, settled = company, time.After(settling)
+				continue
+			}
+		case <-settled:
+			return nil
 		case <-gone:
 			r.crashed(r.index(&who), "left the game and did not end")
 		case <-ctx.Done():
@@ -444,7 +463,7 @@ func (r *run) follow(ctx context.Context, c *city, programs []*program, ended <-
 		if ctx.Err() != nil { // Ctrl-C reaches the programs too, and one may have ended first
 			r.summary.Ended, r.summary.Why = Stopped, "you stopped it"
 		}
-		if r.summary.Ended != "" {
+		if r.summary.Ended != "" && crashed == "" || r.summary.Ended == Stopped {
 			return nil
 		}
 	}
@@ -495,6 +514,11 @@ func (r *run) happened(m message) {
 			text += "   refused: " + words.Because(m.Answer.Code)
 		}
 		r.tell(m, text)
+	case m.Type == "program_error":
+		// The program printed it itself, so it is only counted.
+		if i := r.index(m.Company); i >= 0 {
+			r.summary.Programs[i].Errors++
+		}
 	case m.Type == "log" && m.Text != nil:
 		for _, line := range strings.Split(show.Lines(*m.Text), "\n") {
 			r.tell(m, "| "+line)

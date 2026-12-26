@@ -63,15 +63,15 @@ func (s Summary) Text() string {
 		b.WriteString(" · fingerprint " + show.Clean(s.Fingerprint))
 	}
 	b.WriteString("\n")
-	rows := [][]string{{"program", "company", "commands", "refused", "cash"}}
+	rows := [][]string{{"program", "company", "commands", "refused", "errors", "cash"}}
 	for _, p := range s.Programs {
 		cash := "–"
 		if p.Cash != nil {
 			cash = number(*p.Cash)
 		}
-		rows = append(rows, []string{show.Clean(p.Name), show.Clean(p.Company), number(int64(p.Commands)), number(int64(p.Refused)), cash})
+		rows = append(rows, []string{show.Clean(p.Name), show.Clean(p.Company), number(int64(p.Commands)), number(int64(p.Refused)), number(int64(p.Errors)), cash})
 	}
-	show.Table(&b, rows, []bool{false, false, true, true, true}, "")
+	show.Table(&b, rows, []bool{false, false, true, true, true, true}, "")
 	return b.String()
 }
 

@@ -131,7 +131,10 @@ func fakeRunner(does string) int {
 				}
 				tell(deliveryapi.RunnerMessage{Type: "program", Company: &company, Tick: &tick, Here: ptr(true)})
 				first()
-				_, _ = io.Copy(io.Discard, conn)
+				if said, _ := io.ReadAll(conn); len(said) > 0 { // its last word, which takes a moment
+					time.Sleep(100 * time.Millisecond)
+					tell(deliveryapi.RunnerMessage{Type: "program_error", Company: &company, Tick: &tick, Text: ptr(string(said)), File: ptr("main.py"), Line: ptr(int64(1))})
+				}
 				tell(deliveryapi.RunnerMessage{Type: "program", Company: &company, Tick: &tick, Here: ptr(false)})
 			}
 		}()
@@ -163,10 +166,12 @@ func fakeRunner(does string) int {
 		tell(deliveryapi.RunnerMessage{Type: "event", Company: one, Tick: ptr(int64(0)), Event: &deliveryapi.Event{Name: "idle", Car: ptr("1"), Why: ptr("started")}})
 		tell(deliveryapi.RunnerMessage{Type: "command", Company: one, Tick: ptr(int64(0)), Name: ptr("car.go_to"), Params: json.RawMessage(`{"car":"1","place":"14","reason":"near"}`), Answer: &deliveryapi.CommandAnswer{Accepted: true}})
 		tell(deliveryapi.RunnerMessage{Type: "command", Company: one, Tick: ptr(int64(37)), Name: ptr("car.go_to"), Params: json.RawMessage(`{"car":"1","place":"99"}`), Answer: &deliveryapi.CommandAnswer{Code: ptr("no_route")}})
+		tell(deliveryapi.RunnerMessage{Type: "program_error", Company: one, Tick: ptr(int64(37)), Text: ptr("Traceback")})
 		tell(deliveryapi.RunnerMessage{Type: "log", Company: one, Tick: ptr(int64(37)), Text: ptr("a\nb\x1b[2J")})
 		fmt.Println(`{"type":"weather","tick":38,"rain":true}`)
 		fmt.Println(`this is no message`)
 		fmt.Println(`{"type":"event","tick":39}`)
+		fmt.Println(`{"type":"program_error","company":"77","tick":39,"text":"nobody's"}`)
 		fmt.Println(`{"type":"command","company":"77","tick":39,"name":"car.fly","params":{"high":true}}`)
 	}
 	if start.Until != nil {
@@ -216,6 +221,9 @@ func fakeProgram(file string) int {
 		signal.Ignore(os.Interrupt)
 		_ = os.WriteFile(filepath.Join(os.Getenv("FAKE_HOME"), "stubborn"), []byte(strconv.Itoa(os.Getpid())), 0o600)
 		time.Sleep(time.Minute)
+	case "mistake":
+		_, _ = fmt.Fprint(conn, "Traceback")
+		return 1
 	case "leave":
 		_ = conn.Close()
 		time.Sleep(time.Minute)

@@ -105,7 +105,7 @@ func TestALocalRun(t *testing.T) {
 		t.Fatalf("it ends with %d: %s\n%s", number, note, out)
 	}
 	for _, line := range []string{"Local run · a new city · seed 7 · rules version 14\n", "hello\n", "tick 37    car 1: go_to 99   refused: no_route.",
-		"The run ended at tick 41: it reached its last tick.\n", "main.py  main            2        1  1_000\n"} {
+		"The run ended at tick 41: it reached its last tick.\n", "main.py  main            2        1       1  1_000\n"} {
 		if !strings.Contains(out, line) {
 			t.Errorf("the output lacks %q:\n%s", line, out)
 		}

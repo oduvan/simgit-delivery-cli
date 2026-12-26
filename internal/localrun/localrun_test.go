@@ -78,9 +78,9 @@ func (r *tried) shows(texts ...string) {
 }
 
 func faster(t *testing.T) {
-	was := []time.Duration{starting, leaving, closing}
-	starting, leaving, closing = 2*time.Second, 300*time.Millisecond, time.Second
-	t.Cleanup(func() { starting, leaving, closing = was[0], was[1], was[2] })
+	was := []time.Duration{starting, leaving, closing, settling}
+	starting, leaving, closing, settling = 2*time.Second, 300*time.Millisecond, time.Second, 400*time.Millisecond
+	t.Cleanup(func() { starting, leaving, closing, settling = was[0], was[1], was[2], was[3] })
 }
 
 func TestARunToItsLastTick(t *testing.T) {
@@ -95,7 +95,7 @@ func TestARunToItsLastTick(t *testing.T) {
 	}
 	cash := int64(1000)
 	want := Summary{Type: "summary", Ended: Finished, Why: "it reached its last tick", From: "a new city", Seed: "7", Rules: 14, Commit: "c0mm1t",
-		Tick: 41, Fingerprint: "f1n6e2", Programs: []Count{{Name: "main.py", Company: "Company 1", Commands: 2, Refused: 1, Cash: &cash}}}
+		Tick: 41, Fingerprint: "f1n6e2", Programs: []Count{{Name: "main.py", Company: "Company 1", Commands: 2, Refused: 1, Errors: 1, Cash: &cash}}}
 	a, _ := json.Marshal(s)
 	b, _ := json.Marshal(want)
 	if string(a) != string(b) {
@@ -110,14 +110,14 @@ func TestARunToItsLastTick(t *testing.T) {
 		"tick 37    car 1: go_to 99   refused: no_route. No road leads there.\n",
 		"tick 37    | a\ntick 37    | b·[2J\n",
 		"tick 39    car.fly {\"high\":true}\n")
-	for _, never := range []string{"\x1b", "weather", "no message"} {
+	for _, never := range []string{"\x1b", "weather", "no message", "Traceback"} {
 		if strings.Contains(r.out.String(), never) {
 			t.Errorf("the output shows %q:\n%s", never, r.out)
 		}
 	}
 	text := s.Text()
 	for _, line := range []string{"The run ended at tick 41: it reached its last tick.\n", "seed 7 · rules version 14 · fingerprint f1n6e2\n",
-		"program  company    commands  refused   cash\n", "main.py  Company 1         2        1  1\u202f000\n"} {
+		"program  company    commands  refused  errors   cash\n", "main.py  Company 1         2        1       1  1\u202f000\n"} {
 		if !strings.Contains(text, line) {
 			t.Errorf("the summary lacks %q:\n%s", line, text)
 		}
@@ -223,6 +223,48 @@ func TestAProgramThatEnds(t *testing.T) {
 	r := try(t, "waits for nobody", "wait", "crash 5")
 	if s, err := r.run(context.Background()); err != nil || !strings.HasPrefix(s.Why, "other.py ended with the status 5") {
 		t.Errorf("the second program ends: %+v, %v", s, err)
+	}
+}
+
+// TestTheLastWordOfAProgram: the error that ended a program is counted, though it comes after the
+// program is gone, and the run does not wait for it longer than it takes.
+func TestTheLastWordOfAProgram(t *testing.T) {
+	was := settling
+	settling = 20 * time.Second
+	defer func() { settling = was }()
+	r := try(t, "waits for nobody", "wait", "mistake")
+	began := time.Now()
+	s, err := r.run(context.Background())
+	if err != nil || s.Ended != Crashed || !strings.HasPrefix(s.Why, "other.py ended with the status 1") {
+		t.Fatalf("%+v, %v", s, err)
+	}
+	if s.Programs[0].Errors != 0 || s.Programs[1].Errors != 1 {
+		t.Errorf("the errors of the two programs are %+v", s.Programs)
+	}
+	if took := time.Since(began); took > 10*time.Second {
+		t.Errorf("the run took %v to end", took)
+	}
+}
+
+// TestTheFirstEndCounts: while the last word of a program is on its way, another program may end
+// or leave, and the player may press Ctrl-C.
+func TestTheFirstEndCounts(t *testing.T) {
+	was, before := settling, leaving
+	defer func() { settling, leaving = was, before }()
+	settling, leaving = 1500*time.Millisecond, time.Second
+	for _, other := range []string{"crash-later 4", "leave"} {
+		r := try(t, "waits for nobody", other, "crash 5")
+		if s, err := r.run(context.Background()); err != nil || !strings.HasPrefix(s.Why, "other.py ended with the status 5") {
+			t.Errorf("next to %q: %+v, %v", other, s, err)
+		}
+	}
+	settling = 20 * time.Second
+	r := try(t, "waits for nobody", "crash 5")
+	ctx, stop := context.WithCancel(context.Background())
+	time.AfterFunc(700*time.Millisecond, stop)
+	began := time.Now()
+	if s, err := r.run(ctx); err != nil || s.Ended != Stopped || time.Since(began) > 10*time.Second {
+		t.Errorf("after Ctrl-C, in %v: %+v, %v", time.Since(began), s, err)
 	}
 }
 
