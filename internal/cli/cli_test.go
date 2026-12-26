@@ -41,7 +41,7 @@ var (
 )
 
 func mine(cash int64, cars ...deliveryapi.MyCar) deliveryapi.Me {
-	return deliveryapi.Me{Company: "1", Cash: cash, Cars: cars}
+	return deliveryapi.Me{Company: "1", Cash: cash, Wealth: cash, Cars: cars}
 }
 
 func changed(newest int64, ticks ...deliveryapi.TickChange) string {
@@ -490,7 +490,7 @@ func TestLookingAround(t *testing.T) {
 	p := signedIn(t, g)
 	want := `My test town! · day 57, tick 3_402
 Company  Red Line  one of 2 companies
-Cash     12_480
+Wealth   12_480    cash 12_480
 Cars     car 1     stands at place 14 · fuel 90 of 100
          car 2     drives to place 9, with no driver · fuel 1_000 of 2_000
 Code     none      no repository is connected
@@ -498,6 +498,14 @@ Code     none      no repository is connected
 	if out := p.works("status"); out != want {
 		t.Errorf("status says\n%s", out)
 	}
+	owing := mine(0)
+	owing.Wealth, owing.AutomaticLoan.Owed = -330, 330
+	was := g.answers["GET /api/cities/3/data/me"]
+	g.set("GET /api/cities/3/data/me", data(owing))
+	if out := p.works("status"); !strings.Contains(out, "Wealth   -330      cash 0 · owes the bank 330\n") {
+		t.Errorf("with a loan status says\n%s", out)
+	}
+	g.set("GET /api/cities/3/data/me", was)
 	var data struct{ Me struct{ Cash int } }
 	if err := json.Unmarshal([]byte(p.works("status", "--json")), &data); err != nil || data.Me.Cash != 12480 {
 		t.Errorf("status as data: %+v, %v", data, err)

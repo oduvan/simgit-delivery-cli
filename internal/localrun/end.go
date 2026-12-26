@@ -16,7 +16,7 @@ import (
 	"github.com/oduvan/simgit-delivery-cli/internal/show"
 )
 
-// count asks the city for its tick and for the cash of every company, while it still answers. It
+// count asks the city for its tick and for the money of every company, while it still answers. It
 // stands still for that, or the numbers would be of different ticks.
 func (r *run) count() {
 	page, err := url.Parse(*r.ready.Address)
@@ -49,7 +49,7 @@ func (r *run) count() {
 	for i := range r.summary.Programs {
 		var me deliveryapi.Me
 		if ask(http.MethodGet, city+"me", r.ready.Programs[i].Company, "", &me) {
-			r.summary.Programs[i].Cash = &me.Cash
+			r.summary.Programs[i].Cash, r.summary.Programs[i].Owed = &me.Cash, &me.AutomaticLoan.Owed
 		}
 	}
 }
@@ -63,16 +63,29 @@ func (s Summary) Text() string {
 		b.WriteString(" · fingerprint " + show.Clean(s.Fingerprint))
 	}
 	b.WriteString("\n")
+	// A loan is shown only when somebody has one.
+	owes := slices.ContainsFunc(s.Programs, func(p Count) bool { return p.Owed != nil && *p.Owed > 0 })
 	rows := [][]string{{"program", "company", "commands", "refused", "errors", "cash"}}
-	for _, p := range s.Programs {
-		cash := "–"
-		if p.Cash != nil {
-			cash = number(*p.Cash)
-		}
-		rows = append(rows, []string{show.Clean(p.Name), show.Clean(p.Company), number(int64(p.Commands)), number(int64(p.Refused)), number(int64(p.Errors)), cash})
+	if owes {
+		rows[0] = append(rows[0], "owed to the bank")
 	}
-	show.Table(&b, rows, []bool{false, false, true, true, true, true}, "")
+	for _, p := range s.Programs {
+		row := []string{show.Clean(p.Name), show.Clean(p.Company), number(int64(p.Commands)), number(int64(p.Refused)), number(int64(p.Errors)), known(p.Cash)}
+		if owes {
+			row = append(row, known(p.Owed))
+		}
+		rows = append(rows, row)
+	}
+	show.Table(&b, rows, []bool{false, false, true, true, true, true, true}, "")
 	return b.String()
+}
+
+// known is a number that the city may not have said.
+func known(n *int64) string {
+	if n == nil {
+		return "–"
+	}
+	return number(*n)
 }
 
 func number(n int64) string {

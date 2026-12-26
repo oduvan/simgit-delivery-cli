@@ -127,7 +127,7 @@ func (c *call) status() error {
 	}
 	rows := [][]string{
 		{"Company", company, others},
-		{"Cash", number(me.Cash), ""},
+		{"Wealth", number(me.Wealth), "cash " + money(&me)},
 	}
 	for i, car := range me.Cars {
 		name := ""
@@ -184,12 +184,26 @@ func does(car deliveryapi.MyCar) string {
 	return does
 }
 
+// money says the cash of a company, and what it owes when it owes something.
+func money(me *deliveryapi.Me) string {
+	if me.AutomaticLoan.Owed == 0 {
+		return number(me.Cash)
+	}
+	return number(me.Cash) + " · owes the bank " + number(me.AutomaticLoan.Owed)
+}
+
+// paid is what came in and went out today, without the salaries.
+func paid(me *deliveryapi.Me) [2]int64 {
+	return [2]int64{me.Today.Income, me.Today.RunningCosts - me.Today.Salaries}
+}
+
 // news is what changed in a company between two ticks, a line for each thing. Where a car is on its
-// way and its fuel change at every tick, so they are no news. Without a "was", everything is new.
+// way and its fuel change at every tick, and the drivers are paid at every tick, so they are no news.
+// Without a "was", everything is new.
 func news(was, now *deliveryapi.Me) []string {
 	var lines []string
-	if was == nil || was.Cash != now.Cash {
-		lines = append(lines, "cash "+number(now.Cash))
+	if was == nil || paid(was) != paid(now) {
+		lines = append(lines, "cash "+money(now))
 	}
 	before := map[string]deliveryapi.MyCar{}
 	if was != nil {

@@ -75,6 +75,7 @@ type Count struct {
 	Refused  int    `json:"refused"`
 	Errors   int    `json:"errors"` // mistakes in the program: in a handler, in a thread, or the one that ended it
 	Cash     *int64 `json:"cash"`   // missing when the city could not say it any more
+	Owed     *int64 `json:"owed"`   // what the company owes to the bank, missing in the same way
 }
 
 // Unfit is what a runner says that is too old or too new for this CLI.

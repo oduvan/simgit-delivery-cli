@@ -175,7 +175,11 @@ func fakeRunner(does string) int {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
-		answer(w, deliveryapi.Me{Company: r.URL.Query().Get("company"), Cash: 1000 * cash})
+		me := deliveryapi.Me{Company: r.URL.Query().Get("company"), Cash: 1000 * cash}
+		if cash == 2 { // the second company owes something
+			me.Cash, me.AutomaticLoan.Owed = 0, 1040
+		}
+		answer(w, me)
 	})
 	page, _ := net.Listen("tcp", "127.0.0.1:0")
 	go func() { _ = http.Serve(page, web) }()

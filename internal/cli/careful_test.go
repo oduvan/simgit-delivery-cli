@@ -103,7 +103,7 @@ func TestAnAnswerInAnotherFormIsNoAnswer(t *testing.T) {
 	g.set("GET /api/key", `{"login":"","name":"x"}`)
 	p.fails(NoServer, "does not know", "login")
 	// A newer game may say more, and a list may be empty in two ways.
-	g.set("GET /api/cities/3/data/me", strings.Replace(data(mine(5)), "{", `{"wealth":[1],`, 1))
+	g.set("GET /api/cities/3/data/me", strings.Replace(data(mine(5)), "{", `{"nobody_knows_this":[1],`, 1))
 	p.works("status")
 	g.set("GET /api/cities/3/data/me", strings.Replace(data(mine(5, standing)), `"place":"14"`, `"place":null`, 1))
 	p.works("status")
@@ -229,18 +229,26 @@ func TestChangesShowsWhatChangedInTheCompany(t *testing.T) {
 	tick := func(n int64, me *deliveryapi.Me) deliveryapi.TickChange {
 		return deliveryapi.TickChange{Tick: n, Me: me}
 	}
-	g.set("GET /api/cities/3/changes", changed(3408, tick(3401, ptr(mine(12480, standing, driving))), tick(3402, ptr(mine(12480, standing, further))),
-		tick(3403, nil), tick(3404, ptr(mine(12000, standing, arrived))), tick(3405, ptr(mine(12000, arrived))),
-		tick(3406, ptr(mine(12000, loaded))), tick(3407, ptr(mine(12000, both)))))
+	// The drivers are paid at every tick, which is no news. 480 are paid for fuel and service, and 40 are borrowed at last.
+	after := func(cash, salaries, others, owed int64, cars ...deliveryapi.MyCar) *deliveryapi.Me {
+		me := mine(cash, cars...)
+		me.Today = deliveryapi.Money{RunningCosts: salaries + others, Salaries: salaries, Fuel: others}
+		me.AutomaticLoan.Owed = owed
+		return &me
+	}
+	g.set("GET /api/cities/3/changes", changed(3409, tick(3401, after(12480, 1, 0, 0, standing, driving)), tick(3402, after(12479, 2, 0, 0, standing, further)),
+		tick(3403, nil), tick(3404, after(11997, 4, 480, 0, standing, arrived)), tick(3405, after(11996, 5, 480, 0, arrived)),
+		tick(3406, after(11995, 6, 480, 0, loaded)), tick(3407, after(11994, 7, 480, 0, both)), tick(3408, after(0, 8, 12513, 40, both))))
 	want := `tick 3_401  cash 12_480
 tick 3_401  car 1 stands at place 14 · fuel 90 of 100
 tick 3_401  car 2 drives to place 9, with no driver · fuel 1_000 of 2_000
-tick 3_404  cash 12_000
+tick 3_404  cash 11_997
 tick 3_404  car 2 stands at place 9, with no driver · fuel 990 of 2_000
 tick 3_405  car 1 is gone
 tick 3_406  car 2 stands at place 9, with no driver · carries 1_200 kg for order 12 · fuel 990 of 2_000
 tick 3_407  car 2 stands at place 9, with no driver · carries 1_200 kg for orders 12, 15 · fuel 990 of 2_000
-That is up to tick 3_408. With --json you also get where every car was. To go on from here: delivery changes --since 3408
+tick 3_408  cash 0 · owes the bank 40
+That is up to tick 3_409. With --json you also get where every car was. To go on from here: delivery changes --since 3409
 `
 	if out := p.works("changes", "--since", "3400"); out != want {
 		t.Errorf("changes says\n%s", out)

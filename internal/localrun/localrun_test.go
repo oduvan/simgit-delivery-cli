@@ -94,9 +94,9 @@ func TestARunToItsLastTick(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cash := int64(1000)
+	cash, owed := int64(1000), int64(0)
 	want := Summary{Type: "summary", Ended: Finished, Why: "it reached its last tick", From: "a new city", Seed: "7", Rules: 14, Commit: "c0mm1t",
-		Tick: 41, Fingerprint: "f1n6e2", Programs: []Count{{Name: "main.py", Company: "Company 1", Commands: 2, Refused: 1, Errors: 1, Cash: &cash}}}
+		Tick: 41, Fingerprint: "f1n6e2", Programs: []Count{{Name: "main.py", Company: "Company 1", Commands: 2, Refused: 1, Errors: 1, Cash: &cash, Owed: &owed}}}
 	a, _ := json.Marshal(s)
 	b, _ := json.Marshal(want)
 	if string(a) != string(b) {
@@ -167,7 +167,7 @@ func TestSeveralPrograms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(s.Programs) != 2 || *s.Programs[1].Cash != 2000 || s.Programs[0].Commands != 2 || s.Programs[1].Commands != 0 {
+	if len(s.Programs) != 2 || *s.Programs[1].Cash != 0 || *s.Programs[1].Owed != 1040 || s.Programs[0].Commands != 2 || s.Programs[1].Commands != 0 {
 		t.Errorf("the summary is %+v", s)
 	}
 	r.shows("tick 0     main.py   car 1 is free", "other.py  two\n", "other.py  no end\n")
