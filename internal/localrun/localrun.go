@@ -333,7 +333,8 @@ func (r *run) programEnv(socket string) []string {
 		env = append(env, "PYTHONPATH="+path)
 	}
 	// Python orders a set of texts by chance, a new one in every run. Two runs would then differ.
-	for name, v := range map[string]string{"PYTHONHASHSEED": "0", "PYTHONUNBUFFERED": "1"} {
+	// With the safe path, a file of the player's never takes the place of the library.
+	for name, v := range map[string]string{"PYTHONHASHSEED": "0", "PYTHONUNBUFFERED": "1", "PYTHONSAFEPATH": "1"} {
 		if value(env, name) == "" {
 			env = append(env, name+"="+v)
 		}

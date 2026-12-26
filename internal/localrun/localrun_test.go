@@ -177,14 +177,14 @@ func TestSeveralPrograms(t *testing.T) {
 }
 
 func TestWhatAProgramGets(t *testing.T) {
-	r := try(t, "plays", "environment DELIVERY_SOCKET PYTHONPATH PYTHONHASHSEED PYTHONUNBUFFERED DELIVERY_KEY MINE")
+	r := try(t, "plays", "environment DELIVERY_SOCKET PYTHONPATH PYTHONHASHSEED PYTHONUNBUFFERED PYTHONSAFEPATH DELIVERY_KEY MINE")
 	r.Env = append(r.Env, "PYTHONPATH=/my/own", "MINE=kept", "PYTHONHASHSEED=4")
 	r.Start.Until = ptr(int64(5))
 	if _, err := r.run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	r.shows("DELIVERY_SOCKET=tcp://127.0.0.1:", "PYTHONPATH=/the/library"+string(os.PathListSeparator)+"/my/own.\n",
-		"PYTHONHASHSEED=4.\n", "PYTHONUNBUFFERED=1.\n", "DELIVERY_KEY=.\n", "MINE=kept.\n", "folder code1\n")
+		"PYTHONHASHSEED=4.\n", "PYTHONUNBUFFERED=1.\n", "PYTHONSAFEPATH=1.\n", "DELIVERY_KEY=.\n", "MINE=kept.\n", "folder code1\n")
 }
 
 func TestTheFirstProgramCanBeTypedTo(t *testing.T) {
