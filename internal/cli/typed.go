@@ -26,7 +26,7 @@ var special = map[string]struct {
 	"code_status": {[]string{"errors"}, "With --errors it shows every error that is kept, in full, with what the program printed just before.", (*call).codeStatus},
 	"check_code":  {nil, "Without a folder it is the one you are in. It can be one file too, and with one in Go the whole folder around it is checked. Hidden folders, Python environments and the vendor folder of Go are left out.", (*call).codeCheck},
 	"decisions":   {nil, "For a person it is the newest 10 when you do not say how many, and with --json it is 50. Give every value by its name, such as: delivery decisions --car 1 --result lost", (*call).decisions},
-	"log_lines":   {[]string{"follow"}, "Without a tick it shows the newest 100 lines. With --follow it goes on and prints what comes.", (*call).log},
+	"log_lines":   {[]string{"follow"}, "Without a tick it shows the newest 100 lines. A line of the game itself begins with *. When your program prints such a line, it is shown with \\ in front. With --follow it goes on and prints what comes.", (*call).log},
 	"changes":     {[]string{"follow"}, "Without a tick it shows the last 100. With --follow it goes on and prints what comes, from now or from the tick you name.", (*call).changes},
 }
 

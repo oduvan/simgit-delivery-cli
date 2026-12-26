@@ -192,11 +192,16 @@ func (c *call) log(params map[string]any) error {
 	}
 }
 
-// logLine is a line of the log. What the game says about a program is marked, so that a program cannot pretend.
+// logLine is a line of the log. What the game says about a program begins with a star. When a program prints such
+// a line itself, it gets a backslash in front, so that a program cannot pretend.
 func logLine(l deliveryapi.LogLine) string {
 	text := show.Clean(strings.ReplaceAll(l.Text, "\t", "    "))
-	if l.Kind != "line" {
+	begins := strings.TrimLeft(text, " ")
+	switch {
+	case l.Kind != "line":
 		text = "* " + text
+	case strings.HasPrefix(begins, "*"):
+		text = text[:len(text)-len(begins)] + `\` + begins
 	}
 	return fmt.Sprintf("tick %-6s %s  %s", number(l.Tick), show.Clean(l.Repository), text)
 }

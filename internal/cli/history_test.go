@@ -18,6 +18,108 @@ const (
 	logRoute       = "POST /api/cities/3/operations/log_lines"
 )
 
+// TestOnlyTheGameWritesAStar: a program prints a line that looks like one of the game.
+func TestOnlyTheGameWritesAStar(t *testing.T) {
+	for text, want := range map[string]string{
+		"* The program stopped by itself.": `\* The program stopped by itself.`,
+		"\t * indented":                    `     \* indented`,
+		"\u200b* hidden":                   `\* hidden`,
+		"2 * 3":                            "2 * 3",
+		"*":                                `\*`,
+		"":                                 "",
+	} {
+		if got := logLine(deliveryapi.LogLine{Tick: 7, Repository: "r", Kind: "line", Text: text}); got != "tick 7      r  "+want {
+			t.Errorf("%q is shown as %q", text, got)
+		}
+	}
+	for _, kind := range []string{"started", "error", "ended"} {
+		if got := logLine(deliveryapi.LogLine{Tick: 7, Repository: "r", Kind: kind, Text: "It ended."}); got != "tick 7      r  * It ended." {
+			t.Errorf("a line of the game is shown as %q", got)
+		}
+	}
+}
+
+// TestTheLogAsDataSaysNothingNew: with --json and --follow, an answer without a line prints nothing.
+func TestTheLogAsDataSaysNothingNew(t *testing.T) {
+	g := newGame(t)
+	p := signedIn(t, g)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	p.ctx = ctx
+	var asked []string
+	g.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		text, _ := io.ReadAll(r.Body)
+		asked = append(asked, string(text))
+		got := deliveryapi.LogLines{Lines: []deliveryapi.LogLine{}}
+		if len(asked) == 2 {
+			got.Lines = append(got.Lines, deliveryapi.LogLine{Number: 1, Tick: 9, Repository: "r", Kind: "line", Text: "first"})
+		}
+		if len(asked) == 3 {
+			stop()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, data(got))
+	})
+	out, complaint, number := p.types("code", "log", "--follow", "--json")
+	if number != Stopped || complaint != "" || strings.Count(out, "\n") != 1 || !strings.Contains(out, `"text":"first"`) {
+		t.Errorf("it ends with %d and says %q, %q", number, out, complaint)
+	}
+	if fmt.Sprint(asked) != `[{} {"after":0} {"after":1}]` {
+		t.Errorf("it asks %q", asked)
+	}
+}
+
+// TestNothingInTheHistoryColoursTheScreen: every text of an answer that a program or a player chose, one after the other.
+func TestNothingInTheHistoryColoursTheScreen(t *testing.T) {
+	const bad = "x\x1b[31m"
+	yes := true
+	base := func() (deliveryapi.DecisionChain, *deliveryapi.DecisionStep) {
+		d := deliveryapi.DecisionChain{Number: 1, Tick: 1, Until: 1, By: "cli", About: "work", Result: "done",
+			Steps: []deliveryapi.DecisionStep{{Tick: 1, Command: ptr("drive"), Params: json.RawMessage(`{}`), Accepted: &yes}}}
+		return d, &d.Steps[0]
+	}
+	for name, change := range map[string]func(*deliveryapi.DecisionChain, *deliveryapi.DecisionStep){
+		"source":  func(d *deliveryapi.DecisionChain, _ *deliveryapi.DecisionStep) { d.By = bad },
+		"car":     func(d *deliveryapi.DecisionChain, _ *deliveryapi.DecisionStep) { d.Car = ptr(bad) },
+		"result":  func(d *deliveryapi.DecisionChain, _ *deliveryapi.DecisionStep) { d.Result = bad },
+		"command": func(_ *deliveryapi.DecisionChain, s *deliveryapi.DecisionStep) { s.Command = ptr(bad) },
+		"params": func(_ *deliveryapi.DecisionChain, s *deliveryapi.DecisionStep) {
+			s.Params = json.RawMessage(`{"place":"x\u001b[31m"}`)
+		},
+		"name of a parameter": func(_ *deliveryapi.DecisionChain, s *deliveryapi.DecisionStep) {
+			s.Params = json.RawMessage(`{"x\u001b[31m":"1"}`)
+		},
+		"code":   func(_ *deliveryapi.DecisionChain, s *deliveryapi.DecisionStep) { s.Code = ptr(bad) },
+		"reason": func(_ *deliveryapi.DecisionChain, s *deliveryapi.DecisionStep) { s.Reason = ptr(bad) },
+		"error":  func(_ *deliveryapi.DecisionChain, s *deliveryapi.DecisionStep) { s.Error = ptr(bad) },
+		"file":   func(_ *deliveryapi.DecisionChain, s *deliveryapi.DecisionStep) { s.File = ptr(bad) },
+		"memory": func(_ *deliveryapi.DecisionChain, s *deliveryapi.DecisionStep) { s.Command, s.Name = nil, ptr(bad) },
+		"value": func(_ *deliveryapi.DecisionChain, s *deliveryapi.DecisionStep) {
+			s.Command, s.Name, s.Value = nil, ptr("n"), ptr(bad)
+		},
+		"event": func(_ *deliveryapi.DecisionChain, s *deliveryapi.DecisionStep) {
+			e := event("idle", map[string]string{"car": bad, "why": bad})
+			s.Told = &e
+		},
+		"unknown event": func(_ *deliveryapi.DecisionChain, s *deliveryapi.DecisionStep) {
+			e := event(bad, map[string]string{})
+			s.Told = &e
+		},
+	} {
+		d, s := base()
+		change(&d, s)
+		text := strings.Join(chainLines(d), "\n")
+		if strings.Contains(text, "\x1b") || !strings.Contains(text, "x") {
+			t.Errorf("%s: %q", name, text)
+		}
+	}
+	for _, l := range []deliveryapi.LogLine{{Repository: bad, Kind: "line"}, {Text: bad, Kind: "line"}, {Text: bad, Kind: "error"}, {Kind: bad}} {
+		if text := logLine(l); strings.Contains(text, "\x1b") {
+			t.Errorf("the log has %q", text)
+		}
+	}
+}
+
 func event(name string, more map[string]string) deliveryapi.Event {
 	more["name"] = name
 	text, _ := json.Marshal(more)
@@ -47,7 +149,7 @@ func TestTheHistoryOfDecisions(t *testing.T) {
 		{Number: 7, Tick: 30, Until: 30, By: "cli", About: "memory", Result: "done", Steps: []deliveryapi.DecisionStep{{Tick: 30, Name: ptr("plan"), Value: ptr("go\x1b[31m")}}},
 		{Number: 6, Tick: 20, Until: 20, By: "ui", About: "memory", Result: "done", Steps: []deliveryapi.DecisionStep{{Tick: 20, Name: ptr("plan")}}},
 		{Number: 5, Tick: 10, Until: 10, By: "code:ana-k/cars", Version: ptr(int64(30)), About: "event", Result: "failed", Steps: []deliveryapi.DecisionStep{{Tick: 10, Told: &there, Error: ptr("KeyError: 'b'")}}},
-		{Number: 4, Tick: 5, Until: 9, By: "ui", About: "work", Car: ptr("1"), Result: "lost", Money: -1482, Steps: []deliveryapi.DecisionStep{}},
+		{Number: 4, Tick: 5, Until: 9, By: "ui", About: "work", Car: ptr("1"), Result: "lost", Money: -1482, Ticks: ptr(int64(0)), Fuel: ptr(int64(0)), FuelPrice: ptr(int64(0)), Salary: ptr(int64(0)), Steps: []deliveryapi.DecisionStep{}},
 	}}))
 	g.last()
 	got := p.works("decisions", "--car", "1", "--led-to", "fuel")
