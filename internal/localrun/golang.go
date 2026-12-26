@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -104,9 +105,9 @@ func (r *run) module(ctx context.Context, p Program, to string) error {
 			return err
 		}
 	}
-	said, err := r.tool(ctx, p, "mod", "edit", "-json", to)
+	said, err := r.tool(ctx, p, "mod", "edit", "-json", from)
 	if err != nil {
-		return named(err, to, from)
+		return err
 	}
 	var mod struct{ Go string }
 	if err := json.Unmarshal([]byte(said), &mod); err != nil {
@@ -117,7 +118,7 @@ func (r *run) module(ctx context.Context, p Program, to string) error {
 		edit = append(edit, "-go="+OldestGo) // a module cannot be older than the library it uses
 	}
 	if _, err := r.tool(ctx, p, append(edit, to)...); err != nil {
-		return named(err, to, from)
+		return named(err, to)
 	}
 	// "go mod edit" takes no path with an @ in it, and a go.mod does.
 	f, err := os.OpenFile(to, os.O_APPEND|os.O_WRONLY, 0o600)
@@ -135,7 +136,7 @@ func (r *run) compile(ctx context.Context, p Program, to made) error {
 		return NotBuilt{p.File, fmt.Sprintf("It belongs to the package %s. A program has to be in the package main.", strings.TrimSpace(name))}
 	}
 	_, err := r.tool(ctx, p, "build", "-modfile="+to.mod, "-mod=readonly", "-buildvcs=false", "-o", to.program, ".")
-	return named(err, to.mod, "go.mod")
+	return named(err, to.mod)
 }
 
 // tool runs Go in the folder of a program, and returns what it answers. When Go says no, that is an error of the
@@ -176,10 +177,13 @@ func (s *said) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// named gives a file the name that the player knows.
-func named(err error, file, as string) error {
+// named calls the go.mod that this package wrote by the name of the player's. Go writes the path to it in
+// several ways.
+func named(err error, mod string) error {
 	if wrong := (NotBuilt{}); errors.As(err, &wrong) {
-		wrong.Said = strings.ReplaceAll(wrong.Said, file, as)
+		folder, file := filepath.Split(mod)
+		path := regexp.MustCompile(`[^\s"]*` + regexp.QuoteMeta(filepath.Base(folder)) + `[/\\]+` + regexp.QuoteMeta(file))
+		wrong.Said = path.ReplaceAllLiteralString(wrong.Said, "go.mod")
 		return wrong
 	}
 	return err
