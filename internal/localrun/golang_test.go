@@ -39,8 +39,10 @@ func tryGo(t *testing.T, runner, start string, files map[string]string) *tried {
 	}
 	r.Env = append(r.Env, "FAKE_LIBRARY="+library)
 	temporary := t.TempDir()
-	t.Setenv("TMPDIR", temporary)
-	r.Env = append(r.Env, "TMPDIR="+temporary)
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} { // Windows asks for the last two
+		t.Setenv(name, temporary)
+		r.Env = append(r.Env, name+"="+temporary)
+	}
 	t.Cleanup(func() {
 		if left, _ := os.ReadDir(os.TempDir()); len(left) != 0 {
 			t.Errorf("the run left %v behind", left)
@@ -127,7 +129,7 @@ func TestAProgramInGoThatDoesNotBuild(t *testing.T) {
 		says  []string
 	}{
 		"two mistakes": {map[string]string{"go.mod": plainMod, "main.go": "package main\n\nfunc main() {\n\tone()\n\ttwo()\n}\n"},
-			[]string{"/main.go does not build:\n", "./main.go:4:2: undefined: one", "./main.go:5:2: undefined: two"}},
+			[]string{filepath.FromSlash("/main.go does not build:\n"), filepath.FromSlash("./main.go:4:2: undefined: one"), filepath.FromSlash("./main.go:5:2: undefined: two")}},
 		"no go.mod":       {map[string]string{"main.go": waits}, []string{`There is no go.mod in its folder. Run "go mod init" there first.`}},
 		"a broken go.mod": {map[string]string{"go.mod": "module cars\n\ngo 1.24\n\nrequire\n", "main.go": waits}, []string{"go.mod:5:"}},
 		"no program":      {map[string]string{"go.mod": plainMod, "main.go": "package cars\n"}, []string{"It belongs to the package cars. A program has to be in the package main."}},
@@ -214,7 +216,7 @@ func TestAProgramInGoForADebugger(t *testing.T) {
 		find := func(what string) string {
 			return regexp.MustCompile(what + `(.+)\n`).FindStringSubmatch(r.out.String())[1]
 		}
-		program := filepath.Join(r.home, "debugged")
+		program := filepath.Join(r.home, "debugged.exe") // Windows starts nothing without this ending
 		build := exec.Command(r.Go, slices.Concat([]string{"build", "-o", program, "-gcflags=all=-N -l"}, strings.Fields(find(`the build flags +`)), []string{"."})...)
 		build.Dir, build.Env = find(`the folder +`), append(os.Environ(), "GOWORK=off")
 		if out, err := build.CombinedOutput(); err != nil {
@@ -262,7 +264,8 @@ func TestCtrlCWhileGoIsAtWork(t *testing.T) {
 	if _, err := r.run(ctx); !errors.Is(err, context.Canceled) {
 		t.Errorf("the run ends with %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(r.home, "go-was-told")); err != nil {
+	// Windows gives a Ctrl-C to every program of the terminal by itself, and it cannot be sent to one of them.
+	if _, err := os.Stat(filepath.Join(r.home, "go-was-told")); err != nil && runtime.GOOS != "windows" {
 		t.Error("Go was not told")
 	}
 }

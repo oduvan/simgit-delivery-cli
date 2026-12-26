@@ -276,11 +276,11 @@ func TestALocalRunInGo(t *testing.T) {
 	}
 
 	h.has("cars/main.go", main+"\nfunc (")
-	h.fails(ProgramEnded, "main.go does not build:\n# cars\n./main.go:10:", "run", file, "--new")
+	h.fails(ProgramEnded, "main.go does not build:\n# cars\n"+filepath.FromSlash("./main.go:10:"), "run", file, "--new")
 	out, _, number = h.types("run", file, "--new", "--json")
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	var last struct{ Error string }
-	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &last); err != nil || number != ProgramEnded || !strings.Contains(last.Error, "./main.go:10:") {
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &last); err != nil || number != ProgramEnded || !strings.Contains(last.Error, filepath.FromSlash("./main.go:10:")) {
 		t.Errorf("as data it ends with %d, and the last line is %s", number, lines[len(lines)-1])
 	}
 }

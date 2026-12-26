@@ -414,7 +414,12 @@ func TestWhereTheTerminalLooks(t *testing.T) {
 
 // thisMachine has everything that this machine has. PowerShell does not start without it.
 func thisMachine(t *testing.T) *machine {
-	m := &machine{t: t, home: t.TempDir(), env: map[string]string{}}
+	// PowerShell shows the real name of a folder. That of the temporary one is often a link, or a short name.
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &machine{t: t, home: home, env: map[string]string{}}
 	for _, one := range os.Environ() {
 		name, value, _ := strings.Cut(one, "=")
 		m.env[name] = value
@@ -458,7 +463,7 @@ func TestInstallingInPowerShell(t *testing.T) {
 			}
 			wrong := map[string]string{filepath.Join(m.home, "tools"): "is a folder", filepath.Join(m.home, "come.txt"): "is a file, and not a folder"}
 			if runtime.GOOS != "windows" && os.Geteuid() != 0 { // who may write everywhere there
-				wrong["/usr/delivery"] = "denied"
+				wrong["/usr/delivery"] = "the folder /usr/delivery cannot be made: "
 			}
 			other := filepath.Join("pizza", program)
 			if err := errors.Join(os.Mkdir(filepath.Join(m.home, "pizza"), 0o755), os.WriteFile(filepath.Join(m.home, other), []byte("pizza"), 0o600)); err != nil {

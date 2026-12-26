@@ -26,7 +26,10 @@
     $file = "delivery-windows-$arch.exe"
 
     if (Test-Path -LiteralPath $folder -PathType Leaf) { Stop-Here "$folder is a file, and not a folder" }
-    $folder = (New-Item -ItemType Directory -Force -Path $folder).FullName
+    # New-Item would say nothing when a drive does not exist or cannot be written to.
+    try {
+        $folder = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($folder)).FullName
+    } catch { Stop-Here "the folder $folder cannot be made: $($_.Exception.GetBaseException().Message)" }
     $program = Join-Path $folder 'delivery.exe'
     if (Test-Path -LiteralPath $program -PathType Container) { Stop-Here "$program is a folder, so the program cannot have this name" }
     # Every program of ours holds the name of its repository.
@@ -50,7 +53,9 @@
         try {
             Invoke-WebRequest -UseBasicParsing "$server/cli/$file" -OutFile $new
         } catch { Stop-Here "the download from $server did not work: $($_.Exception.Message)" }
-        if ((Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash -ne $want) { Stop-Here 'what arrived is not what the server has. Try again' }
+        # The PowerShell of Windows does not find Get-FileHash when a newer PowerShell started it.
+        $got = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($new))) -replace '-', ''
+        if ($got -ne $want) { Stop-Here 'what arrived is not what the server has. Try again' }
         try {
             Move-Item -LiteralPath $new -Destination $program -Force
         } catch { Stop-Here "it could not be put into $folder. When delivery is running, end it and try again: $($_.Exception.Message)" }

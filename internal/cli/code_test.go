@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -216,8 +218,14 @@ func TestCheckingGoCode(t *testing.T) {
 	p := signedIn(t, g)
 	g.set(checkRoute, `{"accepted":true}`)
 	const text = "package main\n\n//go:embed plan.txt \"web\" all:data/*.csv \"all:my \\\"roads\\\".txt\" `your roads.txt`\nvar all embed.FS\n"
-	dir := folder(t, map[string]string{"go.mod": "module x\n", "main.go": text, "main_test.go": "no", "lib/a.go": "package lib\n//go:embed b.txt\n",
-		"lib/b.txt": "b", "b.txt": "no", "plan.txt": "p", "web/a/b.html": "h", "data/x.csv": "1", "data/x.txt": "no", `my "roads".txt`: "r", "your roads.txt": "r", "my": "no", "fast.s": "TEXT", "vendor/y/y.go": "no", "go.sum": "no"})
+	files := map[string]string{"go.mod": "module x\n", "main.go": text, "main_test.go": "no", "lib/a.go": "package lib\n//go:embed b.txt\n",
+		"lib/b.txt": "b", "b.txt": "no", "plan.txt": "p", "web/a/b.html": "h", "data/x.csv": "1", "data/x.txt": "no", `my "roads".txt`: "r", "your roads.txt": "r", "my": "no", "fast.s": "TEXT", "vendor/y/y.go": "no", "go.sum": "no"}
+	whole := []string{"fast.s", "go.mod", "lib/a.go", "main.go", "data/x.csv", "lib/b.txt", `my "roads".txt`, "plan.txt", "web/a/b.html", "your roads.txt"}
+	if runtime.GOOS == "windows" { // no file there has such a name
+		delete(files, `my "roads".txt`)
+		whole = slices.DeleteFunc(whole, func(name string) bool { return name == `my "roads".txt` })
+	}
+	dir := folder(t, files)
 	sent := func(words ...string) (names []string, body map[string]any) {
 		t.Helper()
 		g.last()
@@ -228,7 +236,6 @@ func TestCheckingGoCode(t *testing.T) {
 		}
 		return names, body
 	}
-	whole := []string{"fast.s", "go.mod", "lib/a.go", "main.go", "data/x.csv", "lib/b.txt", `my "roads".txt`, "plan.txt", "web/a/b.html", "your roads.txt"}
 	if got, body := sent(dir); !reflect.DeepEqual(got, whole) || body["language"] != nil {
 		t.Errorf("the server gets %v in %v", got, body["language"])
 	}

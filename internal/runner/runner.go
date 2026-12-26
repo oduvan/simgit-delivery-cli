@@ -194,12 +194,18 @@ func (s Store) download(ctx context.Context, c *client.Client, file deliveryapi.
 	if hex.EncodeToString(hash.Sum(nil)) != strings.ToLower(file.Sha256) {
 		return errors.New("the downloaded runner is not the one the server described, so it is not used")
 	}
-	if err := os.Rename(f.Name(), to); err != nil && sum(to) != strings.ToLower(file.Sha256) {
-		// On Windows a file that runs cannot be replaced. When another call put the same file
-		// there, that is as good.
-		return err
+	// On Windows a file that runs, or that another call reads or puts there at this moment, cannot be
+	// replaced. When it is the same file, that is as good, and otherwise it is free in a moment.
+	for tries := 0; ; tries++ {
+		err := os.Rename(f.Name(), to)
+		if err == nil || sum(to) == strings.ToLower(file.Sha256) {
+			return nil
+		}
+		if tries == 20 {
+			return err
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	return nil
 }
 
 // sum is the SHA-256 of a file, or nothing when it is not there.
