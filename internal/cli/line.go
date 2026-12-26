@@ -3,6 +3,8 @@ package cli
 import (
 	"slices"
 	"strings"
+
+	"github.com/oduvan/simgit-delivery-cli/internal/calls"
 )
 
 // options are the parts of a line that begin with --, each with the values it was given.
@@ -23,6 +25,13 @@ var switches = []string{"json", "help", "follow", "new", "paused", "open", "debu
 // filled are the options that mean nothing without a value. An empty one is most often a variable
 // of a script that was not set, and the call would then go to another city than the script means.
 var filled = []string{"city", "server", "python", "with", "company", "seed"}
+
+// yesOrNo says whether an option is a value of the game that is yes or no. Such a one may stand alone, and then it is yes.
+func yesOrNo(name string) bool {
+	return slices.ContainsFunc(calls.Operations, func(t calls.Call) bool {
+		return slices.ContainsFunc(t.Params, func(p calls.Param) bool { return p.Kind == "bool" && option(p.Name) == name })
+	})
+}
 
 // split takes a line apart into its options and all other words. Options can stand anywhere. Only
 // what begins with -- is one, so -5 is a value, and after a -- alone everything is. A line that
@@ -54,6 +63,8 @@ func split(args []string) ([]string, options, error) {
 			if hasValue {
 				return nil, given, badLine("--%s stands alone, without a value", name)
 			}
+			value = "yes"
+		} else if !hasValue && yesOrNo(name) {
 			value = "yes"
 		} else if !hasValue {
 			if i++; i == len(args) {

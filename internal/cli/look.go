@@ -268,11 +268,15 @@ func (c *call) changes(params map[string]any) error {
 			since = now.Tick
 		}
 	}
+	own, on := "", "delivery changes"
+	if params["own"] == true {
+		own, on = "&own=true", on+" --own"
+	}
 	var me *deliveryapi.Me
 	for {
 		began := time.Now()
 		var got deliveryapi.Changes
-		answer, err := c.get("/api/cities/"+city+"/changes?since="+strconv.FormatInt(since, 10), &got)
+		answer, err := c.get("/api/cities/"+city+"/changes?since="+strconv.FormatInt(since, 10)+own, &got)
 		if err != nil {
 			return err
 		}
@@ -294,7 +298,11 @@ func (c *call) changes(params map[string]any) error {
 		}
 		if !c.options.has("follow") {
 			if !c.json() {
-				c.say("That is up to tick %s. With --json you also get where every car was. To go on from here: delivery changes --since %d", number(got.Newest), got.Newest)
+				more := " With --json you also get where every car was."
+				if own != "" {
+					more = ""
+				}
+				c.say("That is up to tick %s.%s To go on from here: %s --since %d", number(got.Newest), more, on, got.Newest)
 			}
 			return nil
 		}

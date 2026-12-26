@@ -531,6 +531,29 @@ Code     none      no repository is connected
 	}
 }
 
+// TestTheNewsOfTheOwnCompany: a value that is yes or no may stand alone as an option.
+func TestTheNewsOfTheOwnCompany(t *testing.T) {
+	g := newGame(t)
+	p := signedIn(t, g)
+	for _, line := range [][]string{{"--own"}, {"--own=yes"}, {"--own", "--json"}, {"--own=no"}} {
+		g.last()
+		out := p.works(append([]string{"changes", "--since", "3400"}, line...)...)
+		want := "/api/cities/3/changes?since=3400&own=true"
+		if line[0] == "--own=no" {
+			want = "/api/cities/3/changes?since=3400"
+		}
+		if seen := g.last(); len(seen) != 1 || seen[0].path != want {
+			t.Errorf("with %q the server sees %+v", line, seen)
+		}
+		if len(line) == 1 && line[0] != "--own=no" && !strings.HasSuffix(out, "up to tick 3_402. To go on from here: delivery changes --own --since 3402\n") {
+			t.Errorf("with %q it says\n%s", line, out)
+		}
+	}
+	if _, complaint, number := p.types("changes", "--own=perhaps"); number != BadLine || !strings.Contains(complaint, "yes or no") {
+		t.Errorf("perhaps is answered with %d %q", number, complaint)
+	}
+}
+
 func TestFollowingGoesOnFromTheNewestTickUntilItIsStopped(t *testing.T) {
 	g := newGame(t)
 	p := signedIn(t, g)
