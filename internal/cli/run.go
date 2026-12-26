@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/version"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,7 +44,8 @@ func runHelp() [][]string {
 	}
 	return append(rows,
 		[]string{"--debug", "Do not start the first program, but say how your editor or your debugger starts it."},
-		[]string{"--python <file>", "The Python that runs the programs. Without it, it is the python3 of your terminal."},
+		[]string{"--python <file>", "The Python that runs the programs in Python. Without it, it is the python3 of your terminal."},
+		[]string{"--go <file>", "The Go that builds the programs in Go. Without it, it is the go of your terminal."},
 		[]string{"--offline", "Do not ask the server, and use the runner that is on this machine."},
 		[]string{"--quiet", "Do not print what happens in the city."},
 	)
@@ -83,8 +85,15 @@ func (c *call) run() error {
 	if cfg.Start, err = c.start(len(cfg.Programs)); err != nil {
 		return err
 	}
-	if cfg.Python, err = python(c.ctx, c.options.last("python"), cfg.Env); err != nil {
-		return err
+	if slices.ContainsFunc(cfg.Programs, localrun.Program.InGo) {
+		if cfg.Go, err = golang(c.ctx, c.options.last("go"), cfg.Env); err != nil {
+			return err
+		}
+	}
+	if slices.ContainsFunc(cfg.Programs, func(p localrun.Program) bool { return !p.InGo() }) {
+		if cfg.Python, err = python(c.ctx, c.options.last("python"), cfg.Env); err != nil {
+			return err
+		}
 	}
 	r, err := c.theRunner()
 	if err != nil {
@@ -104,6 +113,9 @@ func (c *call) run() error {
 	var bad localrun.BadStart
 	if errors.As(err, &bad) {
 		return badLine("%v", bad)
+	}
+	if errors.As(err, new(localrun.NotBuilt)) {
+		return &ended{ProgramEnded, err.Error()}
 	}
 	if err != nil {
 		return err
@@ -136,14 +148,14 @@ func programs(files, companies []string) ([]localrun.Program, error) {
 		if err != nil || info.IsDir() {
 			return nil, badLine("there is no file %q", file)
 		}
-		if filepath.Ext(file) != ".py" {
-			return nil, badLine("%q is no Python file. This version runs programs whose first file ends with .py", file)
+		if end := filepath.Ext(file); end != ".py" && end != ".go" {
+			return nil, badLine("%q is no program in Python and none in Go: its name ends with neither .py nor .go", file)
 		}
 		name := filepath.Base(file)
 		if slices.ContainsFunc(files, func(other string) bool { return other != file && filepath.Base(other) == name }) {
 			name = filepath.ToSlash(file) // two files with one name, in two folders
 		}
-		company := strings.TrimSuffix(filepath.Base(file), ".py")
+		company := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
 		if i < len(companies) {
 			company = companies[i]
 			if taken[company] {
@@ -254,6 +266,46 @@ func python(ctx context.Context, named string, env []string) (string, error) {
 		return "", &ended{Broke, fmt.Sprintf("%s is Python %d.%d, and your program needs 3.10 or newer. Name another one with --python", path, major, minor)}
 	}
 	return path, nil
+}
+
+// golang finds the Go that builds the programs, and asks for its version.
+func golang(ctx context.Context, named string, env []string) (string, error) {
+	name := named
+	if name == "" {
+		name = "go"
+	}
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return "", &ended{Broke, fmt.Sprintf("there is no %s on this machine, and your program needs Go %s or newer. Install it, or name one with --go", name, localrun.OldestGo)}
+	}
+	if path, err = filepath.Abs(path); err != nil {
+		return "", err
+	}
+	ctx, stop := context.WithTimeout(ctx, 20*time.Second)
+	defer stop()
+	ask := exec.CommandContext(ctx, path, "env", "GOVERSION")
+	ask.Env = append(slices.Clip(env), "GOWORK=off")
+	ask.Dir = os.TempDir() // in a folder with a go.mod it may be another one, which it downloads first
+	ask.WaitDelay = time.Second
+	out, err := ask.Output()
+	is := goVersion(string(out))
+	if err != nil || is == "" {
+		return "", &ended{Broke, fmt.Sprintf("%s does not say its version, so it does not look like Go. Name another one with --go", path)}
+	}
+	if version.Compare(is, "go"+localrun.OldestGo) < 0 {
+		return "", &ended{Broke, fmt.Sprintf("%s is Go %s, and your program needs %s or newer. Name another one with --go", path, strings.TrimPrefix(is, "go"), localrun.OldestGo)}
+	}
+	return path, nil
+}
+
+// goVersion finds the version in what Go says about itself, such as "go1.27.4" or "devel go1.28-a1b2c3 ...".
+func goVersion(said string) string {
+	for _, word := range strings.Fields(said) {
+		if word, _, _ = strings.Cut(word, "-"); version.IsValid(word) {
+			return word
+		}
+	}
+	return ""
 }
 
 // theRunner finds the runner of this run. A run never takes another one in silence.

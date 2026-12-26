@@ -1,4 +1,5 @@
-// Package fakes plays the runner and Python for the tests of a local run, so these need neither.
+// Package fakes plays the runner and Python for the tests of a local run, so these need neither. Go is there
+// when they run, and it builds real programs with a small library that Library writes.
 // Only tests use it: the binary of the test starts itself again in one of the two parts.
 package fakes
 
@@ -6,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -24,7 +26,8 @@ import (
 
 // Play is called first in TestMain. It plays the part this process was started for, and says false
 // when it was started for the tests. What each part does is said by a word: for the runner in
-// FAKE_RUNNER, for a program in its start file. FAKE_PYTHON is the version Python says.
+// FAKE_RUNNER, for a program in its start file. FAKE_PYTHON is the version Python says, and FAKE_GO the one Go
+// says. FAKE_LIBRARY is the folder of the Go library that the runner names.
 func Play() (status int, played bool) {
 	if home := os.Getenv("FAKE_TELLS"); home != "" && len(os.Args) != 2 {
 		part := map[int]string{1: "runner", 3: "python", 4: "program"}[len(os.Args)]
@@ -45,10 +48,44 @@ func Play() (status int, played bool) {
 			_ = child.Start()
 		}
 		return 0, true
+	case len(os.Args) == 3 && os.Args[1] == "env" && os.Args[2] == "GOVERSION":
+		fmt.Println(os.Getenv("FAKE_GO"))
+		return 0, true
+	case len(os.Args) == 3 && os.Args[1] == "env": // a newer Go is on its way, and does not come
+		told := make(chan os.Signal, 1)
+		signal.Notify(told, os.Interrupt)
+		fmt.Fprintln(os.Stderr, "go: downloading go1.99 (here)")
+		<-told
+		_ = os.WriteFile(filepath.Join(os.Getenv("FAKE_HOME"), "go-was-told"), nil, 0o600)
+		return 1, true
 	case len(os.Args) == 1 && os.Getenv("FAKE_RUNNER") != "":
 		return fakeRunner(os.Getenv("FAKE_RUNNER")), true
 	}
 	return 0, false
+}
+
+// Library writes a client library for Go into a folder. Its programs wait until the game is over.
+func Library(folder string) error {
+	return errors.Join(
+		os.WriteFile(filepath.Join(folder, "go.mod"), []byte("module github.com/oduvan/simgit-delivery-go\n\ngo 1.24\n"), 0o600),
+		os.WriteFile(filepath.Join(folder, "delivery.go"), []byte(`package delivery
+
+import (
+	"io"
+	"net"
+	"os"
+	"strings"
+)
+
+func Run() {
+	where, _, _ := strings.Cut(strings.TrimPrefix(os.Getenv("DELIVERY_SOCKET"), "tcp://"), "/")
+	conn, err := net.Dial("tcp", where)
+	if err != nil {
+		panic(err)
+	}
+	_, _ = io.Copy(io.Discard, conn)
+}
+`), 0o600))
 }
 
 // Screen is what a terminal shows. As a terminal does, it takes what several programs write at once.
@@ -128,6 +165,9 @@ func fakeRunner(does string) int {
 	go func() { _ = http.Serve(page, web) }()
 
 	ready := deliveryapi.RunnerMessage{Type: "ready", Address: ptr("http://" + page.Addr().String() + "/cities/1"), Seed: ptr("7"), Rules: ptr(int64(14)), Commit: ptr("c0mm1t"), Python: ptr("/the/library")}
+	if library := os.Getenv("FAKE_LIBRARY"); library != "" {
+		ready.Go = &library
+	}
 	var lines []net.Listener
 	var connected sync.WaitGroup
 	for i := range start.Programs {

@@ -31,8 +31,9 @@ type Program struct {
 
 // Config is what a run needs.
 type Config struct {
-	Runner   string // the program to start
-	Python   string
+	Runner   string                  // the program to start
+	Python   string                  // what runs the programs in Python. Without one it may be empty
+	Go       string                  // what builds the programs in Go. The same
 	Start    deliveryapi.RunnerStart // without the programs
 	From     string                  // where the run starts, in words
 	Programs []Program
@@ -93,7 +94,8 @@ type run struct {
 	out     *output.Checked // what the run itself writes. Out is the terminal of the first program
 	summary Summary
 	ready   deliveryapi.RunnerMessage
-	wide    int // of the longest name of a program
+	made    []made // of each program in Go
+	wide    int    // of the longest name of a program
 }
 
 // ending is how a program ended.
@@ -125,6 +127,12 @@ func Run(ctx context.Context, cfg Config) (Summary, error) {
 	if err := r.waitForCity(ctx, city); err != nil {
 		return r.summary, err
 	}
+	tidy, err := r.build(ctx)
+	defer tidy() // after the programs have ended
+	if err != nil {
+		return r.summary, err
+	}
+	r.greet()
 
 	ended := make(chan ending, len(cfg.Programs))
 	programs, err := r.startPrograms(ended)
@@ -243,7 +251,6 @@ func (r *run) waitForCity(ctx context.Context, c *city) error {
 					return errors.New("this runner says something else than this version of the CLI knows. A newer one may")
 				}
 				r.ready = m.RunnerMessage
-				r.greet()
 				return nil
 			}
 		case <-ctx.Done():
@@ -291,12 +298,15 @@ type program struct {
 func (r *run) startPrograms(ended chan<- ending) ([]*program, error) {
 	var started []*program
 	for i, p := range r.Programs {
-		env := r.programEnv(r.ready.Programs[i].Socket)
+		env := r.programEnv(p, r.ready.Programs[i].Socket)
 		if i == 0 && r.Debug {
 			r.explain(p, env)
 			continue
 		}
 		cmd := exec.Command(r.Python, "-m", "delivery", filepath.Base(p.File))
+		if p.InGo() {
+			cmd = exec.Command(r.made[i].program)
+		}
 		cmd.Dir = filepath.Dir(p.File)
 		cmd.Env = env
 		cmd.WaitDelay = leaving
@@ -333,9 +343,12 @@ func (r *run) startPrograms(ended chan<- ending) ([]*program, error) {
 
 // programEnv is the environment of a program: that of the terminal, with the way to the game and
 // its library. The access key stays with the CLI.
-func (r *run) programEnv(socket string) []string {
+func (r *run) programEnv(p Program, socket string) []string {
 	env := Without(r.Env, "DELIVERY_KEY")
 	env = append(env, "DELIVERY_SOCKET="+socket)
+	if p.InGo() {
+		return env // the library is a part of the program
+	}
 	if r.ready.Python != nil {
 		path := *r.ready.Python
 		if own := value(env, "PYTHONPATH"); own != "" {
@@ -362,6 +375,20 @@ func (r *run) explain(p Program, env []string) {
 	folder, err := filepath.Abs(filepath.Dir(p.File))
 	if err != nil {
 		folder = filepath.Dir(p.File)
+	}
+	if p.InGo() {
+		// The debugger builds the program itself, again after every change.
+		flag := "-modfile=" + r.made[0].mod
+		if strings.Contains(flag, " ") {
+			flag = "'" + flag + "'"
+		}
+		_, _ = fmt.Fprintf(to, `The city waits for %s. Start it in your editor or your debugger:
+  the folder        %s
+  the build flags   %s -mod=readonly
+  GOWORK=off
+  DELIVERY_SOCKET=%s
+`, p.Name, folder, flag, value(env, "DELIVERY_SOCKET"))
+		return
 	}
 	_, _ = fmt.Fprintf(to, `The city waits for %s. Start it in your editor or your debugger:
   the folder    %s
@@ -462,6 +489,9 @@ func (r *run) follow(ctx context.Context, c *city, programs []*program, ended <-
 				break // the first one ended the run
 			}
 			r.crashed(e.program, how(e.err))
+			if r.Programs[e.program].InGo() && status(e.err) == panicked {
+				r.summary.Programs[e.program].Errors++ // nobody could tell the runner about it
+			}
 			if company := r.ready.Programs[e.program].Company; left[company] == nil && ctx.Err() == nil {
 				// Its error comes over the runner, and may still be on its way. The runner says that
 				// the program is gone when it has said all else.
@@ -500,6 +530,17 @@ func how(err error) string {
 		return "was ended: " + exit.String()
 	}
 	return "ended"
+}
+
+// panicked is the status that Go gives a program that it stopped.
+const panicked = 2
+
+func status(err error) int {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitCode()
+	}
+	return 0
 }
 
 func (r *run) index(company *string) int {

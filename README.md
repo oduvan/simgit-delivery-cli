@@ -32,16 +32,20 @@ Local run · a new city · seed 4711 · rules version 1
 Look at it: http://127.0.0.1:53211/cities/1
 ```
 
-- The rules of the game run on your machine, with no cost and no risk for your live company. You need
-  Python 3.10 or newer, and nothing else: the runner brings the library of the game with it.
-- `--with other.py` lets a second program play, with a company of its own. `--speed full` goes as
-  fast as it can. `--debug` waits until you start the program in your editor or your debugger.
-  `delivery help run` lists every option.
+- The rules of the game run on your machine, with no cost and no risk for your live company. For a
+  program in Python you need Python 3.10 or newer, and for one in Go (`delivery run main.go --new`) Go
+  1.24 or newer. The runner brings the library of the game with it, for both.
+- `--with other.py` lets a second program play, with a company of its own. One may be in Python and the
+  other in Go. `--speed full` goes as fast as it can. `--debug` waits until you start the program in
+  your editor or your debugger. `delivery help run` lists every option.
 - The first run downloads the runner from the server and checks it. After that, a run downloads one
   only when the rules of the game changed. `--offline` does not ask the server at all.
   `delivery runner list` shows the runners on your machine, and `delivery runner clean` removes all
   but the newest.
 - Your programs get the environment of your terminal, but never your access key.
+- A program in Go is built before the run begins: all the code in the folder of the file, with the
+  `go.mod` of its module, which is not changed. When it does not build, there is no run, and you read
+  what Go says.
 - When the run ends, it ends your programs. What a program of yours started itself is yours to end.
 
 ## For your own programs
@@ -52,8 +56,8 @@ Look at it: http://127.0.0.1:53211/cities/1
 - A call ends with a number: **0** it worked, **1** the CLI broke, **2** the line cannot be read, or
   names something that is not there, **3** the game refused it, **4** you are not allowed to do it,
   **5** the server could not be reached or could not answer. A local run also has **6**, a program
-  ended by itself, and **7**, the run could not have its starting point. **130** means that you
-  pressed Ctrl-C. "I could not find out" never looks like "it worked".
+  ended by itself or does not build, and **7**, the run could not have its starting point. **130** means
+  that you pressed Ctrl-C. "I could not find out" never looks like "it worked".
 - When the answer to a command got lost, the CLI asks again, and the game does the command once. When
   no answer comes at all, it ends with 5 and says that the command may have been done. Look before
   you send it again.
@@ -72,7 +76,8 @@ machine.
 - `internal/calls/calls.go` and `internal/deliveryapi/api.go` hold every command, every operation, every
   piece of readable data and every shape of the player API. They are **generated** from the game's
   API description and written here by the game's release step. Never edit them by hand.
-- `internal/localrun` starts the runner and the programs of a local run, and ends all of them.
+- `internal/localrun` builds the programs in Go, starts the runner and the programs of a local run, and
+  ends all of them.
   `internal/runner` downloads runners and keeps them. The rules of the game are in the runner, and
   nothing here knows one.
 - Everything else is written by hand and knows no command by name, so a new command in the game
@@ -88,4 +93,4 @@ go test ./...
 ```
 
 The tests need no server, no network and no Python: the test binary plays the runner and the programs
-of a local run. The game tests this CLI against its real server and its real runner too.
+in Python of a local run. The game tests this CLI against its real server and its real runner too.

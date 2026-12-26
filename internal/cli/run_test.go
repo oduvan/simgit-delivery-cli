@@ -201,7 +201,7 @@ func TestARunThatCannotStart(t *testing.T) {
 		{BadLine, "name the file of your program", []string{}},
 		{BadLine, "there is no file", []string{h.code + "/nothing.py", "--new"}},
 		{BadLine, "there is no file", []string{h.code, "--new"}},
-		{BadLine, "is no Python file", []string{notes, "--new"}},
+		{BadLine, "its name ends with neither .py nor .go", []string{notes, "--new"}},
 		{BadLine, "there is no file", []string{good, "--with", "nothing.py", "--new"}},
 		{BadLine, "too much", []string{good, good, "--new"}},
 		{NoStart, "say where the run starts", []string{good}},
@@ -225,6 +225,53 @@ func TestARunThatCannotStart(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(h.home, "start.json")); err == nil {
 		t.Error("a runner was started for a run that cannot be")
 	}
+}
+
+// TestALocalRunInGo needs no Python, and the run of a program in Python needs no Go.
+func TestALocalRunInGo(t *testing.T) {
+	h := newAtHome(t, "plays")
+	library := t.TempDir()
+	if err := fakes.Library(library); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_LIBRARY", library)
+	h.has("cars/go.mod", "module cars\n\ngo 1.24\n")
+	main := "package main\n\nimport delivery \"github.com/oduvan/simgit-delivery-go\"\n\nfunc main() {\n\tprintln(\"here\")\n\tdelivery.Run()\n}\n"
+	file, old := h.has("cars/main.go", main), h.has("old.py", "say hello")
+	out, note, number := h.types("run", file, "--new", "--ticks", "5", "--python", "no-such-python")
+	if number != Worked || !strings.Contains(note, "here\n") || !strings.Contains(out, "main.go  main") {
+		t.Fatalf("it ends with %d: %s\n%s", number, note, out)
+	}
+	h.fails(Broke, "there is no no-such-python on this machine", "run", file, "--with", old, "--new", "--python", "no-such-python")
+	if _, note, number := h.types("run", old, "--new", "--ticks", "5", "--python", h.self, "--go", "no-such-go"); number != Worked {
+		t.Errorf("without a program in Go it ends with %d: %s", number, note)
+	}
+
+	h.has("cars/main.go", main+"\nfunc (")
+	h.fails(ProgramEnded, "main.go does not build:\n# cars\n./main.go:10:", "run", file, "--new")
+	out, _, number = h.types("run", file, "--new", "--json")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	var last struct{ Error string }
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &last); err != nil || number != ProgramEnded || !strings.Contains(last.Error, "./main.go:10:") {
+		t.Errorf("as data it ends with %d, and the last line is %s", number, lines[len(lines)-1])
+	}
+}
+
+func TestTheGoOfALocalRun(t *testing.T) {
+	h := newAtHome(t, "plays")
+	file := h.has("main.go", "package main")
+	h.fails(Broke, "there is no no-such-go on this machine, and your program needs Go 1.24 or newer", "run", file, "--new", "--go", "no-such-go")
+	for says, words := range map[string]string{"go1.23.9": "is Go 1.23.9, and your program needs 1.24 or newer", "go1.9": "is Go 1.9", "hello": "does not say its version", "": "does not say its version"} {
+		t.Setenv("FAKE_GO", says)
+		h.fails(Broke, words, "run", file, "--new", "--go", h.self)
+	}
+	for said, want := range map[string]string{"go1.27.4\n": "go1.27.4", "devel go1.29-0a1b2c3 Fri Dec 25 10:00:00 2026 +0000 linux/arm64": "go1.29", "go1.25.1 X:synctest": "go1.25.1", "gofast": ""} {
+		if is := goVersion(said); is != want {
+			t.Errorf("%q is %q and not %q", said, is, want)
+		}
+	}
+	t.Setenv("PATH", t.TempDir())
+	h.fails(Broke, "there is no go on this machine", "run", file, "--new")
 }
 
 // TestThePythonOfTheTerminal finds it by its usual name.
