@@ -143,7 +143,7 @@ func (m *machine) runs(cmd *exec.Cmd) (string, error) {
 	if ended := (*exec.ExitError)(nil); err != nil && !errors.As(err, &ended) {
 		m.t.Fatal(err)
 	}
-	return string(out), err
+	return strings.ReplaceAll(string(out), "\r\n", "\n"), err // a line of Windows ends with both
 }
 
 // installs pipes the script into sh, as the line that players type does.
