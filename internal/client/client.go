@@ -82,6 +82,14 @@ func New(server, key, agent string) *Client {
 	}}
 }
 
+// Patient returns the same client, which waits this long for an answer. The check of code runs a compiler,
+// and it may have to wait for the checks of others.
+func (c *Client) Patient(wait time.Duration) *Client {
+	slow := *c
+	slow.http.Timeout = wait
+	return &slow
+}
+
 // Address reads the address of a server: the scheme, the host and the port, and nothing else. An
 // address without a scheme is https.
 func Address(text string) (string, error) {

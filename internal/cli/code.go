@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/oduvan/simgit-delivery-cli/internal/calls"
@@ -147,10 +148,13 @@ func state(p deliveryapi.ProgramStatus) string {
 	case "empty":
 		return "none yet · push a start file, and it runs"
 	case "waiting":
+		if p.Away {
+			return version + " waits · the server cannot start programs just now, which is no fault of your code; it starts as soon as the server can"
+		}
 		if p.NoRoom {
 			return version + " waits · too many programs run on the server, and it starts as soon as there is a place"
 		}
-		return version + " waits · it starts as soon as its city is awake"
+		return version + " waits · it starts in a moment, or when its city wakes up"
 	case "running":
 		return fmt.Sprintf("%s runs since %s · %s", version, tick(p.Since), errorsOf(p))
 	case "crashed":
@@ -177,6 +181,10 @@ func errorsOf(p deliveryapi.ProgramStatus) string {
 
 // ---------------------------------------------------------------- the check of code
 
+// checking is how long to wait for the check of code. The server gives a check one minute, and only a few run
+// at once.
+const checking = 3 * time.Minute
+
 // codeCheck asks whether the code in a folder would be accepted.
 func (c *call) codeCheck(params map[string]any) error {
 	city, err := c.city()
@@ -184,7 +192,11 @@ func (c *call) codeCheck(params map[string]any) error {
 		return err
 	}
 	var a deliveryapi.CodeCheck
-	answer, err := c.send("/api/cities/"+city+"/operations/"+url.PathEscape(deliveryapi.OperationCheckCode), params, &a)
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	answer, err := c.sendWith(cl.Patient(checking), "/api/cities/"+city+"/operations/"+url.PathEscape(deliveryapi.OperationCheckCode), params, &a)
 	if err != nil {
 		return err
 	}

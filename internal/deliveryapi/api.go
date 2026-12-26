@@ -427,6 +427,8 @@ type ProgramStatus struct {
 	NextStart *int64 `json:"next_start,omitempty"`
 	// Whether it waits because too many programs run on the server.
 	NoRoom bool `json:"no_room"`
+	// Whether it waits because the server cannot start programs just now. That is no fault of its code, and the game tries again by itself.
+	Away bool `json:"away"`
 	// The newest push. Left out when nothing was pushed yet.
 	Push *Push `json:"push,omitempty"`
 	// The newest errors, at most 50, also of earlier versions. The newest is first.

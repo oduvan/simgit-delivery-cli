@@ -233,3 +233,17 @@ func TestTheAddressOfAServer(t *testing.T) {
 		}
 	}
 }
+
+// TestAPatientClient waits longer, and the one it was made from does not.
+func TestAPatientClient(t *testing.T) {
+	c := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(200 * time.Millisecond)
+		answer(w, 200, `{}`)
+	})
+	c.http.Timeout = 20 * time.Millisecond
+	if _, err := c.Patient(10*time.Second).Send(t.Context(), "/api/x", nil); err != nil {
+		t.Errorf("the patient one says %v", err)
+	}
+	_, err := c.Get(t.Context(), "/api/x")
+	why(t, err, NoAnswer)
+}

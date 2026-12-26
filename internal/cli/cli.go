@@ -235,6 +235,10 @@ func (c *call) send(path string, body, into any) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
+	return c.sendWith(cl, path, body, into)
+}
+
+func (c *call) sendWith(cl *client.Client, path string, body, into any) (json.RawMessage, error) {
 	answer, err := cl.Send(c.ctx, path, body)
 	if err != nil {
 		return nil, c.signIn(cl, err)

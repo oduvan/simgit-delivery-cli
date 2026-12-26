@@ -30,7 +30,8 @@ func TestHowTheCodeDoes(t *testing.T) {
 		want string
 	}{
 		{deliveryapi.ProgramStatus{State: "empty"}, "none yet · push a start file, and it runs"},
-		{deliveryapi.ProgramStatus{State: "waiting", Version: n(2)}, "version 2 waits · it starts as soon as its city is awake"},
+		{deliveryapi.ProgramStatus{State: "waiting", Version: n(2)}, "version 2 waits · it starts in a moment, or when its city wakes up"},
+		{deliveryapi.ProgramStatus{State: "waiting", Version: n(2), Away: true}, "version 2 waits · the server cannot start programs just now, which is no fault of your code; it starts as soon as the server can"},
 		{deliveryapi.ProgramStatus{State: "waiting", Version: n(2), NoRoom: true}, "version 2 waits · too many programs run on the server, and it starts as soon as there is a place"},
 		{deliveryapi.ProgramStatus{State: "running", Version: n(31), Since: n(3310)}, "version 31 runs since tick 3_310 · no error since then"},
 		{deliveryapi.ProgramStatus{State: "running", Version: n(31), Since: n(0), ErrorsSince: 1}, "version 31 runs since tick 0 · 1 error since then"},
