@@ -27,6 +27,21 @@ jobs:
       - name: Run the tests
         run: go test -race ./...
 
+  small:
+    name: Installing on a small Linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      # Its shell and its tools are others than those of a big one, and it has no curl.
+      - name: Run the tests of install.sh in Alpine
+        run: |
+          CGO_ENABLED=0 go test -c -o install.test .
+          docker run --rm --volume "$PWD:/cli:ro" --workdir /cli alpine:3 ./install.test -test.v -test.run Install
+
   build:
     name: The format, and a build for every kind of machine
     runs-on: ubuntu-latest

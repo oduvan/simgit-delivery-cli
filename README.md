@@ -19,6 +19,33 @@ $ delivery code status
 You make an access key on the game's website, in **Settings**. `delivery help` lists every call, and
 `delivery help <call>` says more about one.
 
+## Installing and updating
+
+On Linux and on a Mac, type:
+
+```
+curl -fsSL https://delivery.simgit.io/cli/install.sh | sh
+```
+
+On Windows, type in PowerShell:
+
+```
+irm https://delivery.simgit.io/cli/install.ps1 | iex
+```
+
+**The same line brings an old CLI up to date.** `delivery version` says which one you have.
+
+- The script comes from the game's server, and so does the program: it is always the one that fits the game.
+  You find both scripts in this repository, `install.sh` and `install.ps1`.
+- It puts one file into `~/.local/bin`, or into `%LOCALAPPDATA%\Programs\delivery` on Windows, and changes
+  nothing else. When your terminal does not look for programs there, it says which line to type.
+  `DELIVERY_BIN` in the environment names another folder.
+- It checks the SHA-256 of what it downloads. When something goes wrong, the CLI you had stays.
+- To remove the CLI, delete that file. `delivery logout` before it forgets your access key.
+
+With Go you can also build it yourself: `go install github.com/oduvan/simgit-delivery-cli@latest`. The program
+then has the name `simgit-delivery-cli`.
+
 `delivery code check` asks the game whether the code in this folder would be accepted, before you push it.
 `delivery code status` says which version of your program runs, what became of your last push, and which
 errors there were. `--errors` shows them in full.
@@ -71,7 +98,7 @@ The game changes, and your CLI does not change by itself. It tells the game whic
 API it was made for, and the game says when the two no longer fit. The command is then not done, and the
 CLI ends with 8 and says what to do:
 
-- **The CLI is too old**: get the new one.
+- **The CLI is too old**: type the line that installed it once more. See "Installing and updating".
 - **The CLI is too new**: the game is older than it. This happens for some minutes while the game gets its
   new version, or with a server of your own that you did not update.
 
