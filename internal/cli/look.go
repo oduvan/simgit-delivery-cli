@@ -188,7 +188,7 @@ func (c *call) changes(params map[string]any) error {
 		}
 		if !c.options.has("follow") {
 			if !c.json() {
-				c.say("The city is at tick %s. To go on from here: delivery changes --since %d", number(got.Newest), got.Newest)
+				c.say("That is everything up to tick %s. To go on from here: delivery changes --since %d", number(got.Newest), got.Newest)
 			}
 			return nil
 		}
