@@ -112,7 +112,7 @@ var Events = []Event{
 // Codes are the reasons for a refusal, each with what a player reads.
 var Codes = map[string]string{
 	"not_yours":   "The car, driver or business does not belong to this company, or it does not control it.",
-	"unknown":     "No such car, order, place or offer.",
+	"unknown":     "No such car, order, place or offer, or the memory has no value with that name.",
 	"no_route":    "No road leads there.",
 	"wrong_place": "The car is not at the place this command needs.",
 	"no_driver":   "The car has no driver assigned.",

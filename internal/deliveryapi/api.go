@@ -1033,7 +1033,7 @@ const DataMemory = "memory"
 // CodeNotYours is the refusal code "not_yours". A player reads: The car, driver or business does not belong to this company, or it does not control it.
 const CodeNotYours = "not_yours"
 
-// CodeUnknown is the refusal code "unknown". A player reads: No such car, order, place or offer.
+// CodeUnknown is the refusal code "unknown". A player reads: No such car, order, place or offer, or the memory has no value with that name.
 const CodeUnknown = "unknown"
 
 // CodeNoRoute is the refusal code "no_route". A player reads: No road leads there.
