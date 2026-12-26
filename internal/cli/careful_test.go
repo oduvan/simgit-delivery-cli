@@ -222,18 +222,25 @@ func TestChangesShowsWhatChangedInTheCompany(t *testing.T) {
 	further, arrived := driving, driving
 	further.Fuel--
 	arrived.Road, arrived.Route, arrived.Place, arrived.Fuel = nil, nil, ptr("9"), 990
+	loaded := arrived
+	loaded.Orders, loaded.CargoWeight = []string{"12"}, 1200
+	both := loaded
+	both.Orders = []string{"12", "15"}
 	tick := func(n int64, me *deliveryapi.Me) deliveryapi.TickChange {
 		return deliveryapi.TickChange{Tick: n, Me: me}
 	}
-	g.set("GET /api/cities/3/changes", changed(3406, tick(3401, ptr(mine(12480, standing, driving))), tick(3402, ptr(mine(12480, standing, further))),
-		tick(3403, nil), tick(3404, ptr(mine(12000, standing, arrived))), tick(3405, ptr(mine(12000, arrived)))))
+	g.set("GET /api/cities/3/changes", changed(3408, tick(3401, ptr(mine(12480, standing, driving))), tick(3402, ptr(mine(12480, standing, further))),
+		tick(3403, nil), tick(3404, ptr(mine(12000, standing, arrived))), tick(3405, ptr(mine(12000, arrived))),
+		tick(3406, ptr(mine(12000, loaded))), tick(3407, ptr(mine(12000, both)))))
 	want := `tick 3_401  cash 12_480
 tick 3_401  car 1 stands at place 14 · fuel 90 of 100
 tick 3_401  car 2 drives to place 9, with no driver · fuel 1_000 of 2_000
 tick 3_404  cash 12_000
 tick 3_404  car 2 stands at place 9, with no driver · fuel 990 of 2_000
 tick 3_405  car 1 is gone
-That is up to tick 3_406. With --json you also get where every car was. To go on from here: delivery changes --since 3406
+tick 3_406  car 2 stands at place 9, with no driver · carries 1_200 kg for order 12 · fuel 990 of 2_000
+tick 3_407  car 2 stands at place 9, with no driver · carries 1_200 kg for orders 12, 15 · fuel 990 of 2_000
+That is up to tick 3_408. With --json you also get where every car was. To go on from here: delivery changes --since 3408
 `
 	if out := p.works("changes", "--since", "3400"); out != want {
 		t.Errorf("changes says\n%s", out)

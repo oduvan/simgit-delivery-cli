@@ -57,7 +57,8 @@ func whole(answer json.RawMessage, shape reflect.Type) bool {
 		for i := range shape.NumField() {
 			name, more, _ := strings.Cut(shape.Field(i).Tag.Get("json"), ",")
 			value, here := fields[name]
-			if !here && more != "omitempty" || here && !whole(value, shape.Field(i).Type) {
+			// A field that may be missing has omitempty, or omitzero where an empty list is written.
+			if !here && !strings.HasPrefix(more, "omit") || here && !whole(value, shape.Field(i).Type) {
 				return false
 			}
 		}

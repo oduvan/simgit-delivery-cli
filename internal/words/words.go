@@ -26,9 +26,26 @@ func Event(e deliveryapi.Event) string {
 	}
 	pairs := []string{}
 	for name, v := range fields {
-		pairs = append(pairs, "{"+name+"}", fmt.Sprint(v))
+		pairs = append(pairs, "{"+name+"}", inWords(v))
 	}
 	return show.Clean(strings.NewReplacer(pairs...).Replace(calls.Events[i].Says))
+}
+
+// inWords is a value inside a sentence: the members of a list stand next to each other, and an
+// empty list is "none".
+func inWords(v any) string {
+	list, ok := v.([]any)
+	if !ok {
+		return fmt.Sprint(v)
+	}
+	if len(list) == 0 {
+		return "none"
+	}
+	parts := make([]string, len(list))
+	for i, one := range list {
+		parts[i] = inWords(one)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // Because is a refusal code with what it means. A code this version of the CLI does not know

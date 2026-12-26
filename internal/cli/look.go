@@ -163,6 +163,7 @@ func whatItDoes(car deliveryapi.MyCar) string {
 	return fmt.Sprintf("%s · fuel %s of %s", does(car), number(car.Fuel), number(car.Tank))
 }
 
+// does says where a car is and what it carries: what is news when it changes.
 func does(car deliveryapi.MyCar) string {
 	does := "on the road"
 	if n := len(car.Route); n > 0 {
@@ -172,6 +173,13 @@ func does(car deliveryapi.MyCar) string {
 	}
 	if car.Driver == nil {
 		does += ", with no driver"
+	}
+	if n := len(car.Orders); n > 0 {
+		orders := "order "
+		if n > 1 {
+			orders = "orders "
+		}
+		does += " · carries " + number(car.CargoWeight) + " kg for " + orders + show.Clean(strings.Join(car.Orders, ", "))
 	}
 	return does
 }
