@@ -340,12 +340,14 @@ func TestARunnerThatIsBrokenIsNotStartedWithoutTheServer(t *testing.T) {
 	if len(found) != 1 {
 		t.Fatalf("the runners are %q", found)
 	}
-	f, err := os.OpenFile(found[0], os.O_APPEND|os.O_WRONLY, 0)
+	// A new file: Linux may still hold the old one as a program that runs.
+	text, err := os.ReadFile(found[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = f.WriteString("x")
-	_ = f.Close()
+	if err := errors.Join(os.Remove(found[0]), os.WriteFile(found[0], append(text, 'x'), 0o700)); err != nil {
+		t.Fatal(err)
+	}
 	h.fails(NoStart, "not any more as it was downloaded", append(run, "--offline")...)
 	if _, note, number := h.types(run...); number != Worked || !strings.Contains(note, "Downloading") {
 		t.Errorf("with the server it ends with %d: %s", number, note)
