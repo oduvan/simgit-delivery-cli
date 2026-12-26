@@ -28,15 +28,18 @@ func Event(e deliveryapi.Event) string {
 	for name, v := range fields {
 		pairs = append(pairs, "{"+name+"}", inWords(v))
 	}
-	return show.Clean(strings.NewReplacer(pairs...).Replace(calls.Events[i].Says))
+	return strings.NewReplacer(pairs...).Replace(calls.Events[i].Says)
 }
 
-// inWords is a value inside a sentence: the members of a list stand next to each other, and an
+// inWords is a value inside a sentence: a number has its thin spaces, the members of a list stand next to each other, and an
 // empty list is "none".
 func inWords(v any) string {
 	list, ok := v.([]any)
+	if n, isNumber := v.(json.Number); isNumber { // an id is a text
+		return show.Number(n.String())
+	}
 	if !ok {
-		return fmt.Sprint(v)
+		return show.Clean(fmt.Sprint(v))
 	}
 	if len(list) == 0 {
 		return "none"

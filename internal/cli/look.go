@@ -57,7 +57,34 @@ func (c *call) show() error {
 	if err != nil {
 		return err
 	}
+	if c.words[0] == "me.days" && !c.json() {
+		return c.days(answer)
+	}
 	return c.put(answer)
+}
+
+// days prints the days that are over, a line for each. What came in and went out is a table of its own in the answer,
+// and this is the part that a person looks for.
+func (c *call) days(answer []byte) error {
+	var all []deliveryapi.Day
+	if err := json.Unmarshal(answer, &all); err != nil || len(all) == 0 {
+		return c.put(answer)
+	}
+	rows, right := [][]string{{"day", "income", "salaries", "fuel", "services", "fines", "interest", "profit", "wealth", "owed"}}, []bool{}
+	for range rows[0] {
+		right = append(right, true)
+	}
+	for _, d := range all {
+		row := []string{}
+		for _, n := range []int64{d.Day, d.Money.Income, d.Money.Salaries, d.Money.Fuel, d.Money.Service, d.Money.Fines, d.Money.Interest, d.Money.Profit, d.Wealth, d.Owed} {
+			row = append(row, number(n))
+		}
+		rows = append(rows, row)
+	}
+	var b strings.Builder
+	show.Table(&b, rows, right, "")
+	c.say("%s", strings.TrimRight(b.String(), "\n"))
+	return nil
 }
 
 func (c *call) cities(map[string]any) error {
@@ -192,17 +219,12 @@ func money(me *deliveryapi.Me) string {
 	return number(me.Cash) + " · owes the bank " + number(me.AutomaticLoan.Owed)
 }
 
-// paid is what came in and went out today, without the salaries.
-func paid(me *deliveryapi.Me) [2]int64 {
-	return [2]int64{me.Today.Income, me.Today.RunningCosts - me.Today.Salaries}
-}
-
-// news is what changed in a company between two ticks, a line for each thing. Where a car is on its
+// news is what changed in a company at a tick, a line for each thing. Where a car is on its
 // way and its fuel change at every tick, and the drivers are paid at every tick, so they are no news.
-// Without a "was", everything is new.
-func news(was, now *deliveryapi.Me) []string {
+// Every other payment comes with an event of the same tick. Without a "was", everything is new.
+func news(was, now *deliveryapi.Me, events []deliveryapi.Event) []string {
 	var lines []string
-	if was == nil || paid(was) != paid(now) {
+	if was == nil || slices.ContainsFunc(events, func(e deliveryapi.Event) bool { return e.Name == deliveryapi.EventPayment }) {
 		lines = append(lines, "cash "+money(now))
 	}
 	before := map[string]deliveryapi.MyCar{}
@@ -264,7 +286,7 @@ func (c *call) changes(params map[string]any) error {
 				if t.Me == nil {
 					continue
 				}
-				for _, line := range news(me, t.Me) {
+				for _, line := range news(me, t.Me, t.Events) {
 					c.say("tick %-6s %s", number(t.Tick), line)
 				}
 				me = t.Me
