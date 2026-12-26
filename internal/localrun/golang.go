@@ -59,6 +59,10 @@ func (r *run) build(ctx context.Context) (tidy func(), err error) {
 		return tidy, err
 	}
 	tidy = func() { _ = os.RemoveAll(folder) }
+	if err := os.WriteFile(filepath.Join(folder, mark), nil, 0o600); err != nil {
+		return tidy, err
+	}
+	r.temporary = folder
 	r.made = make([]made, len(r.Programs))
 	for i, p := range r.Programs {
 		if !p.InGo() {
@@ -73,6 +77,7 @@ func (r *run) build(ctx context.Context) (tidy func(), err error) {
 			if runtime.GOOS == "windows" {
 				one.program += ".exe"
 			}
+			_, _ = fmt.Fprintf(r.Err, "Building %s\n", show.Clean(p.Name)) // the first time it can take a while
 			if err := r.compile(ctx, p, one); err != nil {
 				return tidy, err
 			}
@@ -85,11 +90,16 @@ func (r *run) build(ctx context.Context) (tidy func(), err error) {
 // module writes the go.mod that a program is built with: that of the player, with the library of the runner. The
 // player's own is not touched.
 func (r *run) module(ctx context.Context, p Program, to string) error {
-	found, err := r.tool(ctx, p, "env", "GOMOD")
+	found, err := r.tool(ctx, p, "env", "GOMOD", "GOHOSTOS", "GOHOSTARCH")
 	if err != nil {
 		return err
 	}
-	from := strings.TrimSpace(found)
+	lines := strings.Split(strings.ReplaceAll(strings.TrimSuffix(found, "\n"), "\r", ""), "\n")
+	if len(lines) != 3 {
+		return fmt.Errorf("go env says what cannot be read: %q", found)
+	}
+	from := lines[0]
+	r.machine = [2]string(lines[1:])
 	if from == os.DevNull {
 		return NotBuilt{p.File, `There is no go.mod in its folder. Run "go mod init" there first.`}
 	}
@@ -143,11 +153,16 @@ func (r *run) compile(ctx context.Context, p Program, to made) error {
 // program.
 func (r *run) tool(ctx context.Context, p Program, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, r.Go, args...)
-	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) } // so that it removes its own files
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) } // so that it ends what it started
 	cmd.WaitDelay = leaving
 	cmd.Dir = filepath.Dir(p.File)
-	// A go.work of the player's and another go.mod do not go together.
-	cmd.Env = append(Without(r.Env, "DELIVERY_KEY"), "GOWORK=off", "GO111MODULE=on")
+	// A go.work of the player's and another go.mod do not go together. What Go leaves behind when it is broken off
+	// goes with the folder of this run. The program runs on this machine, for whichever one the player builds
+	// otherwise.
+	cmd.Env = append(Without(r.Env, "DELIVERY_KEY"), "GOWORK=off", "GO111MODULE=on", "GOTMPDIR="+r.temporary)
+	if r.machine[0] != "" {
+		cmd.Env = append(cmd.Env, "GOOS="+r.machine[0], "GOARCH="+r.machine[1])
+	}
 	said := &said{downloads: r.Err}
 	cmd.Stderr = said
 	out, err := cmd.Output()
@@ -192,6 +207,10 @@ func named(err error, mod string) error {
 // front is how the name of a folder with built programs begins.
 const front = "delivery-go-"
 
+// mark is an empty file in each of these folders. A folder of somebody else can have a name that begins so too,
+// and it is not touched.
+const mark = ".made-by-delivery-run"
+
 // forgotten is how old such a folder must be before another run removes it.
 const forgotten = 24 * time.Hour
 
@@ -203,8 +222,12 @@ func forget(dir string, before time.Time) {
 		if !one.IsDir() || !strings.HasPrefix(one.Name(), front) {
 			continue
 		}
+		folder := filepath.Join(dir, one.Name())
+		if _, err := os.Stat(filepath.Join(folder, mark)); err != nil {
+			continue
+		}
 		if info, err := one.Info(); err == nil && info.ModTime().Before(before) {
-			_ = os.RemoveAll(filepath.Join(dir, one.Name()))
+			_ = os.RemoveAll(folder)
 		}
 	}
 }

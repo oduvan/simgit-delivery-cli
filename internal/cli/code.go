@@ -8,7 +8,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -85,7 +87,7 @@ func (c *call) program(p deliveryapi.ProgramStatus) {
 		c.say("    tick %s · version %s%s%s", number(e.Tick), number(e.Version), given(" · while handling: %s", e.During), times)
 		text := strings.TrimRight(e.Text, "\n")
 		if !everything {
-			c.say("      %s%s", place(e.File, e.Line), show.Clean(text[strings.LastIndexByte(text, '\n')+1:]))
+			c.say("      %s%s", place(e.File, e.Line), show.Clean(inShort(text)))
 			continue
 		}
 		if where := place(e.File, e.Line); where != "" {
@@ -97,6 +99,15 @@ func (c *call) program(p deliveryapi.ProgramStatus) {
 			c.lines("        ", strings.Join(e.Before, "\n"))
 		}
 	}
+}
+
+// inShort is what went wrong, in one line. Python prints it last, after the calls that led there. Go prints it first.
+func inShort(text string) string {
+	first, _, _ := strings.Cut(text, "\n")
+	if strings.HasPrefix(first, "panic: ") || strings.HasPrefix(first, "fatal error: ") {
+		return first
+	}
+	return text[strings.LastIndexByte(text, '\n')+1:]
 }
 
 func (c *call) lines(indent, text string) {
@@ -223,13 +234,16 @@ const mostCode = 1 << 20
 // no part of it.
 func isCodeFile(name string) bool {
 	switch filepath.Ext(name) {
-	case ".py":
+	case ".py", ".s": // Go code may have functions in assembly
 		return true
 	case ".go":
 		return !strings.HasSuffix(name, "_test.go")
 	}
 	return name == "go.mod"
 }
+
+// embedding is one pattern in a line of //go:embed. In quotes it can have a space.
+var embedding = regexp.MustCompile("\"(?:[^\"\\\\]|\\\\.)*\"|`[^`]*`|\\S+")
 
 // embeds finds the files that Go code puts into its program: the lines //go:embed name its patterns.
 // Without these files the program does not build. The name of the file has the folders in front.
@@ -242,9 +256,11 @@ func embeds(name, text string) (patterns []string) {
 		if !ok {
 			continue
 		}
-		for _, pattern := range strings.Fields(named) {
-			pattern = strings.TrimPrefix(strings.Trim(pattern, "\"`"), "all:")
-			patterns = append(patterns, path.Join(path.Dir(name), pattern))
+		for _, pattern := range embedding.FindAllString(named, -1) {
+			if plain, err := strconv.Unquote(pattern); err == nil {
+				pattern = plain
+			}
+			patterns = append(patterns, path.Join(path.Dir(name), strings.TrimPrefix(pattern, "all:")))
 		}
 	}
 	return patterns
@@ -262,7 +278,8 @@ func embedded(patterns []string, name string) bool {
 	})
 }
 
-// readCode reads the code files of a folder, or one file. Hidden folders, Python environments,
+// readCode reads the code files of a folder, or one file in Python. No Go code builds without the rest of its
+// package, so for a file in Go it reads the whole folder. Hidden folders, Python environments,
 // node_modules and vendor are left out, because they are no part of a program. What Go code embeds is
 // sent with it.
 func readCode(from string) ([]deliveryapi.CodeFile, error) {
@@ -287,14 +304,13 @@ func readCode(from string) ([]deliveryapi.CodeFile, error) {
 	}
 	var patterns, others []string
 	if !at.IsDir() {
+		if filepath.Ext(from) == ".go" {
+			return readCode(filepath.Dir(from))
+		}
 		if at.Size() > mostCode {
 			return nil, badLine("%q is larger than 1 MB, and the game checks no more at once", from)
 		}
-		err := add(from, filepath.Base(from))
-		if module := filepath.Join(filepath.Dir(from), "go.mod"); err == nil && filepath.Ext(from) == ".go" && isFile(module) {
-			err = add(module, "go.mod") // no Go code builds without it
-		}
-		return files, err
+		return files, add(from, filepath.Base(from))
 	}
 	err = filepath.WalkDir(from, func(at string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -345,11 +361,6 @@ func noCode(path, name string) bool {
 	}
 	_, err := os.Lstat(filepath.Join(path, "pyvenv.cfg")) // it marks a Python environment
 	return err == nil
-}
-
-func isFile(name string) bool {
-	info, err := os.Stat(name)
-	return err == nil && info.Mode().IsRegular()
 }
 
 // why is an error of the system without the path, which the sentence names already.

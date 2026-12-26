@@ -118,6 +118,28 @@ ana-k/new · Go
 	}
 }
 
+// TestAnErrorInOneLine says what went wrong. Python prints that last, and Go first.
+func TestAnErrorInOneLine(t *testing.T) {
+	for text, want := range map[string]string{
+		"Traceback (most recent call last):\n  File \"main.py\", line 1\nKeyError: 'a'": "KeyError: 'a'",
+		"panic: no road\n\ngoroutine 1 [running]:\nmain.main(...)\n\tmain.go:9":         "panic: no road",
+		"fatal error: stack overflow\n\ngoroutine 1 [running]:\n\tmain.go:9":            "fatal error: stack overflow",
+		"The program ended by itself.":                                                  "The program ended by itself.",
+		"":                                                                              "",
+	} {
+		if got := inShort(text); got != want {
+			t.Errorf("it says %q, and not %q", got, want)
+		}
+	}
+	g := newGame(t)
+	p := signedIn(t, g)
+	g.set(statusRoute, data([]deliveryapi.ProgramStatus{{ID: "1", Repository: "ana-k/cars", Language: "go", State: "crashed", Errors: []deliveryapi.ProgramError{
+		{Version: 1, Tick: 5, Count: 1, File: ptr("main.go"), Line: n(9), Text: "panic: no road\n\ngoroutine 1 [running]:\nmain.main(...)\n\tmain.go:9\n", Before: []string{}}}}}))
+	if out := p.works("code", "status"); !strings.Contains(out, "      main.go, line 9: panic: no road\n") || strings.Contains(out, "goroutine") {
+		t.Errorf("it says\n%s", out)
+	}
+}
+
 // folder makes a folder with files.
 func folder(t *testing.T, files map[string]string) string {
 	t.Helper()
@@ -193,9 +215,9 @@ func TestCheckingGoCode(t *testing.T) {
 	g := newGame(t)
 	p := signedIn(t, g)
 	g.set(checkRoute, `{"accepted":true}`)
-	const text = "package main\n\n//go:embed plan.txt \"web\" all:data/*.csv\nvar all embed.FS\n"
+	const text = "package main\n\n//go:embed plan.txt \"web\" all:data/*.csv \"all:my \\\"roads\\\".txt\" `your roads.txt`\nvar all embed.FS\n"
 	dir := folder(t, map[string]string{"go.mod": "module x\n", "main.go": text, "main_test.go": "no", "lib/a.go": "package lib\n//go:embed b.txt\n",
-		"lib/b.txt": "b", "b.txt": "no", "plan.txt": "p", "web/a/b.html": "h", "data/x.csv": "1", "data/x.txt": "no", "vendor/y/y.go": "no", "go.sum": "no"})
+		"lib/b.txt": "b", "b.txt": "no", "plan.txt": "p", "web/a/b.html": "h", "data/x.csv": "1", "data/x.txt": "no", `my "roads".txt`: "r", "your roads.txt": "r", "my": "no", "fast.s": "TEXT", "vendor/y/y.go": "no", "go.sum": "no"})
 	sent := func(words ...string) (names []string, body map[string]any) {
 		t.Helper()
 		g.last()
@@ -206,13 +228,15 @@ func TestCheckingGoCode(t *testing.T) {
 		}
 		return names, body
 	}
-	if got, body := sent(dir); !reflect.DeepEqual(got, []string{"go.mod", "lib/a.go", "main.go", "data/x.csv", "lib/b.txt", "plan.txt", "web/a/b.html"}) || body["language"] != nil {
+	whole := []string{"fast.s", "go.mod", "lib/a.go", "main.go", "data/x.csv", "lib/b.txt", `my "roads".txt`, "plan.txt", "web/a/b.html", "your roads.txt"}
+	if got, body := sent(dir); !reflect.DeepEqual(got, whole) || body["language"] != nil {
 		t.Errorf("the server gets %v in %v", got, body["language"])
 	}
-	if got, body := sent(filepath.Join(dir, "main.go"), "--language", "go"); !reflect.DeepEqual(got, []string{"main.go", "go.mod"}) || body["language"] != "go" {
+	// One file is never enough: the others in its folder are a part of the same program.
+	if got, body := sent(filepath.Join(dir, "main.go"), "--language", "go"); !reflect.DeepEqual(got, whole) || body["language"] != "go" {
 		t.Errorf("of one file the server gets %v in %v", got, body["language"])
 	}
-	if got, _ := sent(filepath.Join(dir, "lib", "a.go")); !reflect.DeepEqual(got, []string{"a.go"}) {
+	if got, _ := sent(filepath.Join(dir, "lib", "a.go")); !reflect.DeepEqual(got, []string{"a.go", "b.txt"}) {
 		t.Errorf("of one file without a go.mod the server gets %v", got)
 	}
 }

@@ -55,7 +55,7 @@ func Play() (status int, played bool) {
 		}
 		fmt.Println(says)
 		return map[bool]int{true: 1}[breaks], true
-	case len(os.Args) == 3 && os.Args[1] == "env": // a newer Go is on its way, and does not come
+	case len(os.Args) > 2 && os.Args[1] == "env": // a newer Go is on its way, and does not come
 		told := make(chan os.Signal, 1)
 		signal.Notify(told, os.Interrupt)
 		fmt.Fprintln(os.Stderr, "go: downloading go1.99 (here)")

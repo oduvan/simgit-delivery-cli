@@ -38,7 +38,9 @@ func tryGo(t *testing.T, runner, start string, files map[string]string) *tried {
 		t.Fatal(err)
 	}
 	r.Env = append(r.Env, "FAKE_LIBRARY="+library)
-	t.Setenv("TMPDIR", t.TempDir())
+	temporary := t.TempDir()
+	t.Setenv("TMPDIR", temporary)
+	r.Env = append(r.Env, "TMPDIR="+temporary)
 	t.Cleanup(func() {
 		if left, _ := os.ReadDir(os.TempDir()); len(left) != 0 {
 			t.Errorf("the run left %v behind", left)
@@ -152,12 +154,46 @@ func TestAProgramInGoThatDoesNotBuild(t *testing.T) {
 	}
 }
 
+// TestAProgramInGoOnThisMachine: it is built for this machine, whatever the player builds otherwise, and what Go
+// leaves behind when it is broken off, or told to, goes with the run. The program lies in a folder that a later run
+// knows for one of its own.
+func TestAProgramInGoOnThisMachine(t *testing.T) {
+	r := tryGo(t, "plays", "main.go", map[string]string{"go.mod": plainMod, "main.go": `package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+
+	delivery "github.com/oduvan/simgit-delivery-go"
+)
+
+func main() {
+	_, err := os.Stat(filepath.Join(filepath.Dir(os.Args[0]), "..", "` + mark + `"))
+	fmt.Println("the mark:", err)
+	delivery.Run()
+}
+`})
+	r.Env = append(r.Env, "GOOS=plan9", "GOARCH=386", "GOFLAGS=-work")
+	r.Start.Until = ptr(int64(5))
+	if s, err := r.run(context.Background()); err != nil || s.Ended != Finished {
+		t.Errorf("it ends with %+v, %v", s, err)
+	}
+	if !strings.HasPrefix(r.err.String(), "Building main.go\n") {
+		t.Errorf("nobody is told what takes so long: %q", r.err)
+	}
+	r.shows("the mark: <nil>")
+}
+
 func TestAProgramInGoThatEnds(t *testing.T) {
 	for body, errs := range map[string]int{"panic(\"the plan has a hole\")": 1, "println(\"done\")": 0} {
 		r := tryGo(t, "waits for nobody", "main.go", map[string]string{"go.mod": plainMod, "main.go": "package main\n\nfunc main() { " + body + " }\n"})
 		s, err := r.run(context.Background())
 		if err != nil || s.Ended != Crashed || s.Programs[0].Errors != errs {
 			t.Errorf("%s: the run ends with %+v, %v", body, s, err)
+		}
+		if said := strings.HasSuffix(s.Why, "delivery.Run() has to be the last line of main"); said != (errs == 0) {
+			t.Errorf("%s: it ended because %s", body, s.Why)
 		}
 	}
 }
@@ -255,7 +291,7 @@ func TestGoGetsNoKey(t *testing.T) {
 func TestARunRemovesWhatAKilledOneLeft(t *testing.T) {
 	r := tryGo(t, "plays", "main.go", map[string]string{"go.mod": plainMod, "main.go": waits})
 	folder, old := filepath.Join(os.TempDir(), front+"old"), time.Now().Add(-2*forgotten)
-	if err := errors.Join(os.Mkdir(folder, 0o700), os.Chtimes(folder, old, old)); err != nil {
+	if err := errors.Join(os.Mkdir(folder, 0o700), os.WriteFile(filepath.Join(folder, mark), nil, 0o600), os.Chtimes(folder, old, old)); err != nil {
 		t.Fatal(err)
 	}
 	r.Start.Until = ptr(int64(5))
@@ -289,10 +325,13 @@ func TestTheBuildFlagsInAFolderWithASpace(t *testing.T) {
 
 func TestWhatAKilledRunLeft(t *testing.T) {
 	dir, old := t.TempDir(), time.Now().Add(-2*forgotten)
-	for _, name := range []string{front + "old", front + "new", "delivery-41-other"} {
+	for _, name := range []string{front + "old", front + "new", front + "bot", "delivery-41-other"} {
 		folder := filepath.Join(dir, name)
 		if err := errors.Join(os.Mkdir(folder, 0o700), os.WriteFile(filepath.Join(folder, "main"), nil, 0o600)); err != nil {
 			t.Fatal(err)
+		}
+		if name != front+"bot" { // that one is the player's own
+			_ = os.WriteFile(filepath.Join(folder, mark), nil, 0o600)
 		}
 		if name != front+"new" {
 			_ = os.Chtimes(folder, old, old)
@@ -300,7 +339,7 @@ func TestWhatAKilledRunLeft(t *testing.T) {
 	}
 	forget(dir, time.Now().Add(-forgotten))
 	left, _ := os.ReadDir(dir)
-	if len(left) != 2 || left[0].Name() != "delivery-41-other" || left[1].Name() != front+"new" {
+	if len(left) != 3 || left[0].Name() != "delivery-41-other" || left[1].Name() != front+"bot" || left[2].Name() != front+"new" {
 		t.Errorf("there is still %v", left)
 	}
 }

@@ -101,7 +101,10 @@ type run struct {
 	summary Summary
 	ready   deliveryapi.RunnerMessage
 	made    []made // of each program in Go
-	wide    int    // of the longest name of a program
+	// For Go: a folder of this run, and which machine this is.
+	temporary string
+	machine   [2]string
+	wide      int // of the longest name of a program
 }
 
 // ending is how a program ended.
@@ -498,6 +501,9 @@ func (r *run) follow(ctx context.Context, c *city, programs []*program, ended <-
 				break // the first one ended the run
 			}
 			r.crashed(e.program, how(e.err))
+			if r.Programs[e.program].InGo() && e.err == nil {
+				r.summary.Why += ": in Go, delivery.Run() has to be the last line of main"
+			}
 			if r.Programs[e.program].InGo() && status(e.err) == panicked {
 				r.summary.Programs[e.program].Errors++ // nobody could tell the runner about it
 			}

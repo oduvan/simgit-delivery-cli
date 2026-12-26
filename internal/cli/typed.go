@@ -24,7 +24,7 @@ var special = map[string]struct {
 }{
 	"cities":      {nil, "", (*call).cities},
 	"code_status": {[]string{"errors"}, "With --errors it shows every error that is kept, in full, with what the program printed just before.", (*call).codeStatus},
-	"check_code":  {nil, "Without a folder it is the one you are in. It can be one file too. Hidden folders, Python environments and the vendor folder of Go are left out.", (*call).codeCheck},
+	"check_code":  {nil, "Without a folder it is the one you are in. It can be one file too, and with one in Go the whole folder around it is checked. Hidden folders, Python environments and the vendor folder of Go are left out.", (*call).codeCheck},
 	"changes":     {[]string{"follow"}, "Without a tick it shows the last 100. With --follow it goes on and prints what comes, from now or from the tick you name.", (*call).changes},
 }
 
