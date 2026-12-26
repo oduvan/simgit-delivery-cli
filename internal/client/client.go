@@ -42,9 +42,8 @@ const (
 var Unfits = []string{"tool_too_old", "tool_too_new"}
 
 // Tool is what the CLI says about itself with every request: for which version of the player API it was
-// made, and the oldest version of the game it works with. The other side knows from that whether the two
-// fit together, before it does anything.
-var Tool = fmt.Sprintf("cli %d %d", deliveryapi.APIVersion, deliveryapi.APIOldest)
+// made. The other side knows from that whether the two fit together, before it does anything.
+var Tool = fmt.Sprintf("cli %d", deliveryapi.APIVersion)
 
 // Error is a request that was not answered with what was asked for.
 type Error struct {

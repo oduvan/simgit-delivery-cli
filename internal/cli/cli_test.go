@@ -423,14 +423,14 @@ func TestACLIThatIsTooOld(t *testing.T) {
 // What the CLI says about itself is said without any server.
 func TestTheVersion(t *testing.T) {
 	p := &player{t: t, env: map[string]string{"DELIVERY_SERVER": "http://127.0.0.1:1"}, dir: t.TempDir(), ctx: t.Context()}
-	if out, want := p.works("version"), fmt.Sprintf("Made for version %d of the player API. It works with a game that has version %d or a newer one.\n", deliveryapi.APIVersion, deliveryapi.APIOldest); !strings.HasPrefix(out, "delivery ") || !strings.HasSuffix(out, want) {
+	if out, want := p.works("version"), fmt.Sprintf("Made for version %d of the player API.\n", deliveryapi.APIVersion); !strings.HasPrefix(out, "delivery ") || !strings.HasSuffix(out, want) {
 		t.Errorf("it says %q", out)
 	}
 	var said struct {
-		Version     string
-		API, Oldest int
+		Version string
+		API     int
 	}
-	if out := p.works("version", "--json"); json.Unmarshal([]byte(out), &said) != nil || said.API != deliveryapi.APIVersion || said.Oldest != deliveryapi.APIOldest {
+	if out := p.works("version", "--json"); json.Unmarshal([]byte(out), &said) != nil || said.API != deliveryapi.APIVersion || said.Version == "" {
 		t.Errorf("as data it says %q", out)
 	}
 }

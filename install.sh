@@ -26,21 +26,32 @@ get() {
 	fi
 }
 
-# sha prints the SHA-256 of a file.
+# sha prints the SHA-256 of a file, and never sees its name: for a name with a \ in it the sum would get a sign more.
 sha() {
 	if has sha256sum; then
-		sha256sum "$1"
+		sha256sum
 	elif has shasum; then
-		shasum -a 256 "$1"
+		shasum -a 256
 	else
-		openssl dgst -sha256 -r "$1"
-	fi
+		openssl dgst -sha256 -r
+	fi <"$1"
 }
+
+# quoted prints a text as it stands between two ' of a shell.
+quoted() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
 
 main() {
 	server=${DELIVERY_SERVER:-https://delivery.simgit.io}
+	case $server in
+	*://*) ;;
+	*) server=https://$server ;; # without it, curl takes the open line
+	esac
 	server=${server%/}
 	folder=${DELIVERY_BIN:-${HOME:?}/.local/bin}
+	case $folder in
+	/*) ;;
+	*) folder=$PWD/$folder ;;
+	esac
 	has curl || has wget || stop "it needs curl or wget for the download. Install one of them, and try again"
 	has sha256sum || has shasum || has openssl || stop "it needs sha256sum, shasum or openssl to check the download. Install one of them, and try again"
 
@@ -64,6 +75,9 @@ main() {
 	mkdir -p "$folder" || stop "the folder $folder cannot be made"
 	folder=$(cd "$folder" && pwd)
 	[ ! -d "$folder/delivery" ] || stop "$folder/delivery is a folder, so the program cannot have this name"
+	# Every program of ours holds the name of its repository.
+	[ ! -e "$folder/delivery" ] || grep -q simgit-delivery-cli "$folder/delivery" ||
+		stop "$folder/delivery is another program, and it stays. Name another folder in DELIVERY_BIN"
 	# What comes is made and checked next to its place. Only the last step gives it its name, so an older
 	# program is there and works until then.
 	new=$(mktemp -d "$folder/.delivery.XXXXXX") || stop "nothing can be written into $folder"
@@ -92,17 +106,27 @@ main() {
 		[ "$first" = "$folder/delivery" ] || echo "Your terminal finds another program with this name first: $first"
 		;;
 	*)
-		case ${SHELL##*/} in
-		zsh) line="echo 'export PATH=\"$folder:\$PATH\"' >> ~/.zshrc" ;;
-		bash) line="echo 'export PATH=\"$folder:\$PATH\"' >> ~/.bashrc" ;;
-		fish) line="fish_add_path '$folder'" ;;
-		*) line="echo 'export PATH=\"$folder:\$PATH\"' >> ~/.profile" ;;
+		shell=${SHELL:-} # a plain container does not say it
+		shell=${shell##*/}
+		file=.profile
+		case $os-$shell in
+		*-zsh) file=.zshrc ;;
+		linux-bash) file=.bashrc ;;
+		darwin-bash)
+			# On a Mac, bash reads only the first of these that is there. A new one would switch the others off.
+			for file in .bash_profile .bash_login .profile .bash_profile; do
+				[ ! -e "$HOME/$file" ] || break
+			done
+			;;
 		esac
-		if [ "$os-${SHELL##*/}" = darwin-bash ]; then
-			line="echo 'export PATH=\"$folder:\$PATH\"' >> ~/.bash_profile"
+		if [ "$shell" = fish ]; then
+			line="fish_add_path '$(printf '%s' "$folder" | sed "s/[\\\\']/\\\\&/g")'"
+		else
+			new_path="export PATH=\"$(printf '%s' "$folder" | sed 's/[\\"$`]/\\&/g'):\$PATH\""
+			line="echo '$(quoted "$new_path")' >> ~/$file"
 		fi
 		echo "Your terminal does not look for programs in this folder yet. Type this line, and then open a new terminal:"
-		echo "  $line"
+		printf '  %s\n' "$line"
 		;;
 	esac
 	login="delivery login"

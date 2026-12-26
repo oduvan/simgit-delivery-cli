@@ -207,8 +207,8 @@ func (c *call) version() error {
 		return err
 	}
 	if c.json() {
-		return c.asJSON(map[string]any{"version": c.Version, "api": deliveryapi.APIVersion, "oldest": deliveryapi.APIOldest})
+		return c.asJSON(map[string]any{"version": c.Version, "api": deliveryapi.APIVersion})
 	}
-	c.say("delivery %s\nMade for version %d of the player API. It works with a game that has version %d or a newer one.", c.Version, deliveryapi.APIVersion, deliveryapi.APIOldest)
+	c.say("delivery %s\nMade for version %d of the player API.", c.Version, deliveryapi.APIVersion)
 	return nil
 }

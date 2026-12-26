@@ -116,7 +116,7 @@ func TestAGameThatDoesNotFit(t *testing.T) {
 		var asked atomic.Int32
 		c := serve(t, func(w http.ResponseWriter, r *http.Request) {
 			asked.Add(1)
-			if said := r.Header.Get("Delivery-Tool"); said != fmt.Sprintf("cli %d %d", deliveryapi.APIVersion, deliveryapi.APIOldest) {
+			if said := r.Header.Get("Delivery-Tool"); said != fmt.Sprintf("cli %d", deliveryapi.APIVersion) {
 				t.Errorf("%s %s says it is %q", r.Method, r.URL.Path, said)
 			}
 			answer(w, 400, `{"error":"this is why","code":"`+code+`"}`)

@@ -39,7 +39,8 @@ irm https://delivery.simgit.io/cli/install.ps1 | iex
   You find both scripts in this repository, `install.sh` and `install.ps1`.
 - It puts one file into `~/.local/bin`, or into `%LOCALAPPDATA%\Programs\delivery` on Windows, and changes
   nothing else. When your terminal does not look for programs there, it says which line to type.
-  `DELIVERY_BIN` in the environment names another folder.
+  `DELIVERY_BIN` in the environment names another folder. Another program with the name `delivery` is never
+  replaced: the script stops and says so.
 - It checks the SHA-256 of what it downloads. When something goes wrong, the CLI you had stays.
 - To remove the CLI, delete that file. `delivery logout` before it forgets your access key.
 
@@ -104,7 +105,7 @@ CLI ends with 8 and says what to do:
 
 The same goes for a runner and the CLI. A local run takes the newest runner by itself, so there it only
 happens with an old CLI, or with `--offline`. `delivery version` says which version of the API your CLI was
-made for, and the oldest one that it works with.
+made for.
 
 ## Your access key
 

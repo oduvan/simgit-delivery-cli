@@ -78,7 +78,7 @@ func newShop(t *testing.T) *shop {
 
 // program is what is given out: a script that says which one it is. It is as large as half a megabyte.
 func program(name string) string {
-	return "#!/bin/sh\n[ \"$1\" = version ] || exit 9\necho 'delivery " + name + "'\nexit 0\n" + strings.Repeat("#\n", 1<<18)
+	return "#!/bin/sh\n# simgit-delivery-cli\n[ \"$1\" = version ] || exit 9\necho 'delivery " + name + "'\nexit 0\n" + strings.Repeat("#\n", 1<<18)
 }
 
 // machine is one with a home, and with only the tools that a test names.
@@ -94,7 +94,7 @@ func newMachine(t *testing.T, s *shop, tools ...string) *machine {
 	t.Helper()
 	m := &machine{t: t, home: t.TempDir(), tools: t.TempDir()}
 	m.env = map[string]string{"HOME": m.home, "PATH": m.tools, "SHELL": "/bin/zsh", "DELIVERY_SERVER": s.URL}
-	m.has("sh", "uname", "mkdir", "mktemp", "mv", "rm", "chmod")
+	m.has("sh", "uname", "mkdir", "mktemp", "mv", "rm", "chmod", "sed", "grep")
 	m.has(tools...)
 	return m
 }
@@ -166,7 +166,7 @@ func (m *machine) left(program string) (files []string, says string) {
 func (m *machine) old(program string) {
 	m.t.Helper()
 	at := filepath.Join(m.home, program)
-	if err := errors.Join(os.MkdirAll(filepath.Dir(at), 0o755), os.WriteFile(at, []byte("#!/bin/sh\necho 'delivery old'\n"), 0o755)); err != nil {
+	if err := errors.Join(os.MkdirAll(filepath.Dir(at), 0o755), os.WriteFile(at, []byte("#!/bin/sh\n# simgit-delivery-cli\necho 'delivery old'\n"), 0o755)); err != nil {
 		m.t.Fatal(err)
 	}
 }
@@ -249,6 +249,7 @@ func TestAnInstallThatGoesWrong(t *testing.T) {
 		"a shell on Windows":               {func(m *machine, _ *shop) { m.says("uname", "echo MINGW64_NT-10.0") }, "type this line in PowerShell: irm http"},
 		"no curl and no wget":              {func(m *machine, _ *shop) { m.lacks("curl", "wget") }, "it needs curl or wget"},
 		"nothing to check with":            {func(m *machine, _ *shop) { m.lacks("sha256sum", "openssl") }, "it needs sha256sum, shasum or openssl"},
+		"no https in front":                {func(m *machine, s *shop) { m.env["DELIVERY_SERVER"] = strings.TrimPrefix(s.URL, "http://") }, "the download from https://127.0.0.1:"},
 		"a program that does not start":    {func(_ *machine, s *shop) { s.files[file] = "#!/bin/sh\nexit 1\n" }, "does not start on this machine"},
 		"Ctrl-C":                           {func(m *machine, _ *shop) { m.says("chmod", `kill -INT $PPID; sleep 1; /bin/chmod "$@"`) }, ""},
 	} {
@@ -270,6 +271,17 @@ func TestAnInstallThatGoesWrong(t *testing.T) {
 		}
 		if out, err := m.installs(text); err == nil || !strings.Contains(out, "is a folder") {
 			t.Errorf("it ends with %v\n%s", err, out)
+		}
+	})
+	t.Run("another program with its name", func(t *testing.T) {
+		m := newMachine(t, newShop(t), fetching(t)...)
+		m.old(here)
+		if err := os.WriteFile(filepath.Join(m.home, here), []byte("#!/bin/sh\necho 'delivery of pizza'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		out, err := m.installs(text)
+		if files, says := m.left(here); err == nil || !strings.Contains(out, "is another program, and it stays") || !slices.Equal(files, []string{here}) || says != "of pizza" {
+			t.Errorf("it ends with %v, there are %v, and the program says %q\n%s", err, files, says, out)
 		}
 	})
 	t.Run("on a new Mac, a terminal for the older ones", func(t *testing.T) {
@@ -318,31 +330,63 @@ func TestAPartOfTheScript(t *testing.T) {
 // TestWhereTheTerminalLooks: the script says what to type when the terminal does not find the program, and the line works.
 func TestWhereTheTerminalLooks(t *testing.T) {
 	text := script(t, "install.sh")
-	bash := ".bashrc"
-	if runtime.GOOS == "darwin" {
-		bash = ".bash_profile"
-	}
-	for shell, file := range map[string]string{"/bin/zsh": ".zshrc", "/usr/bin/bash": bash, "/bin/dash": ".profile", "": ".profile"} {
+	for _, c := range []struct{ system, shell, there, file string }{
+		{"Linux", "/bin/zsh", "", ".zshrc"}, {"Darwin", "/bin/zsh", "", ".zshrc"},
+		{"Linux", "/usr/bin/bash", ".bash_profile", ".bashrc"},
+		// On a Mac, bash reads only the first one that is there.
+		{"Darwin", "/bin/bash", "", ".bash_profile"}, {"Darwin", "/bin/bash", ".profile", ".profile"},
+		{"Darwin", "/bin/bash", ".profile .bash_login", ".bash_login"}, {"Darwin", "/bin/bash", ".bash_profile .profile", ".bash_profile"},
+		{"Linux", "/bin/dash", "", ".profile"}, {"Linux", "", "", ".profile"}, {"Darwin", "not set", "", ".profile"},
+	} {
+		shell, file := c.shell, c.file
 		m := newMachine(t, newShop(t), fetching(t)...)
-		m.env["SHELL"], m.env["DELIVERY_BIN"] = shell, m.home+"/my tools"
+		m.says("uname", `[ "$1" = -s ] && echo `+c.system+` || echo x86_64`)
+		for _, name := range strings.Fields(c.there) {
+			if err := os.WriteFile(filepath.Join(m.home, name), []byte("KEPT=yes\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m.env["SHELL"], m.env["DELIVERY_BIN"] = shell, m.home+"/my $HOME `tools' \"and\" more"
+		if shell == "not set" {
+			// So it is in a plain container. A bash sets it by itself, and a dash does not.
+			delete(m.env, "SHELL")
+			if at, err := exec.LookPath("dash"); err == nil {
+				m.lacks("sh")
+				if err := os.Symlink(at, filepath.Join(m.tools, "sh")); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
 		out, err := m.installs(text)
 		_, line, there := strings.Cut(out, "open a new terminal:\n  ")
 		line, _, _ = strings.Cut(line, "\n")
 		if err != nil || !there {
 			t.Fatalf("%s: %v\n%s", shell, err, out)
 		}
+		if shell == "not set" && !strings.HasSuffix(line, "/.profile") {
+			t.Logf("this sh found out by itself which shell the player has")
+			_, file, _ = strings.Cut(line, ">> ~/")
+		}
 		out, err = m.runs(exec.Command("sh", "-c", line+"; . ~/"+file+"; delivery version"))
-		if err != nil || out != "delivery new for "+kind+"\n" {
-			t.Errorf("%s: after %s it says %q, %v", shell, line, out, err)
+		if want := "delivery new for " + strings.ToLower(c.system) + "/amd64\n"; err != nil && !strings.Contains(out, want) || !strings.HasSuffix(out, want) {
+			t.Errorf("%+v: after %s it says %q, %v", c, line, out, err)
+		}
+		for _, name := range strings.Fields(c.there) {
+			if text, err := os.ReadFile(filepath.Join(m.home, name)); err != nil || !strings.HasPrefix(string(text), "KEPT=yes\n") {
+				t.Errorf("%+v: %s holds %q, %v", c, name, text, err)
+			}
 		}
 	}
 	m := newMachine(t, newShop(t), fetching(t)...)
-	m.env["DELIVERY_BIN"] = "tools" // seen from where the line is typed
+	m.env["DELIVERY_BIN"], m.env["CDPATH"] = "tools", m.home+":/" // seen from where the line is typed
 	if out, err := m.installs(text); err != nil || !strings.Contains(out, m.home+"/tools:$PATH") {
 		t.Errorf("for a folder without its beginning it says %v\n%s", err, out)
 	}
+	m.env["SHELL"], m.env["DELIVERY_BIN"] = "/usr/bin/fish", m.home+`/it's a \ tool`
+	if out, _ := m.installs(text); !strings.Contains(out, "  fish_add_path '"+m.home+`/it\'s a \\ tool'`+"\n") {
+		t.Errorf("for fish and a strange folder it says\n%s", out)
+	}
 	delete(m.env, "DELIVERY_BIN")
-	m.env["SHELL"] = "/usr/bin/fish"
 	if out, _ := m.installs(text); !strings.Contains(out, "  fish_add_path '"+m.home+"/.local/bin'\n") {
 		t.Errorf("for fish it says\n%s", out)
 	}
@@ -405,10 +449,15 @@ func TestInstallingInPowerShell(t *testing.T) {
 			if runtime.GOOS != "windows" && os.Geteuid() != 0 { // who may write everywhere there
 				wrong["/usr/delivery"] = "denied"
 			}
+			other := filepath.Join("pizza", program)
+			if err := errors.Join(os.Mkdir(filepath.Join(m.home, "pizza"), 0o755), os.WriteFile(filepath.Join(m.home, other), []byte("pizza"), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			wrong[filepath.Join(m.home, "pizza")] = "is another program, and it stays"
 			for folder, want := range wrong {
 				m.env["DELIVERY_BIN"] = folder
 				out, err := m.runs(exec.Command(at, "-NoProfile", "-NonInteractive", "-Command", "Get-Content -Raw come.txt | iex"))
-				if files, _ := m.left(""); err == nil || !strings.Contains(out, want) || strings.Contains(out, "Downloading") || !slices.Equal(files, []string{"come.txt"}) || strings.Contains(out, "null") {
+				if files, _ := m.left(""); err == nil || !strings.Contains(out, want) || strings.Contains(out, "Downloading") || !slices.Equal(files, []string{"come.txt", filepath.ToSlash(other)}) || strings.Contains(out, "null") {
 					t.Errorf("%s: it ends with %v, and there are %v\n%s", folder, err, files, out)
 				}
 			}
@@ -422,6 +471,7 @@ func TestInstallingInPowerShell(t *testing.T) {
 			"another file":            {func(s *shop) { s.sums[file] = strings.Repeat("0", 64) }, "what arrived is not what the server has"},
 			"the download breaks off": {func(s *shop) { s.breaks = file }, "delivery was not installed"},
 			"the server is away":      {func(s *shop) { s.Close() }, "did not work"},
+			"no https in front":       {func(*shop) {}, "the download from https://127.0.0.1:"},
 			"the server has none":     {func(s *shop) { clear(s.files) }, "has no delivery for windows/" + runtime.GOARCH},
 			"a server without a CLI":  {func(s *shop) { s.older = true }, "did not work"},
 			"only a part of it came":  {func(*shop) {}, "missing"},
@@ -429,11 +479,14 @@ func TestInstallingInPowerShell(t *testing.T) {
 			t.Run(shell+", "+what, func(t *testing.T) {
 				s := newShop(t)
 				m := thisMachine(t)
-				folder := filepath.Join(m.home, "my tools")
+				folder := filepath.Join(m.home, "my tools", "it's $HOME")
 				m.env["DELIVERY_SERVER"], m.env["DELIVERY_BIN"] = s.URL, folder
 				if strings.HasSuffix(what, "from here") {
-					m.env["DELIVERY_BIN"] = "my tools"
+					m.env["DELIVERY_BIN"] = "my tools/it's $HOME"
 					m.env["DELIVERY_SERVER"] += "/" // the address as a browser shows it
+				}
+				if strings.HasPrefix(what, "no https") {
+					m.env["DELIVERY_SERVER"] = strings.TrimPrefix(s.URL, "http://")
 				}
 				line := text
 				if strings.HasPrefix(what, "only a part") {
@@ -445,14 +498,14 @@ func TestInstallingInPowerShell(t *testing.T) {
 				c.do(s)
 				for _, before := range []string{"", "old"} {
 					if before != "" {
-						m.old("my tools/" + program)
+						m.old("my tools/it's $HOME/" + program)
 					}
 					out, err := m.runs(exec.Command(at, "-NoProfile", "-NonInteractive", "-Command", "Get-Content -Raw come.txt | iex"))
-					files, says := m.left("my tools/" + program)
+					files, says := m.left("my tools/it's $HOME/" + program)
 					flat := strings.Join(strings.Fields(out), " ") // an error is broken into lines
-					want := []string{"come.txt", "my tools/" + program}
+					want := []string{"come.txt", "my tools/it's $HOME/" + program}
 					if c.wrong == "" {
-						if err != nil || !slices.Equal(files, want) || says != "new for windows/"+runtime.GOARCH || !strings.Contains(out, "Installed as ") || !strings.Contains(out, ";"+folder+"', 'User')") || !strings.Contains(out, "delivery login --server "+s.URL+"\n") {
+						if err != nil || !slices.Equal(files, want) || says != "new for windows/"+runtime.GOARCH || !strings.Contains(out, "Installed as ") || !strings.Contains(out, ";"+strings.ReplaceAll(folder, "'", "''")+"', 'User')") || !strings.Contains(out, "delivery login --server "+s.URL+"\n") {
 							t.Errorf("there are %v, and it says %q: %v\n%s", files, says, err, out)
 						}
 					} else if err == nil || !strings.Contains(flat, c.wrong) || says != before || len(files) != len(want)-map[bool]int{true: 1}[before == ""] {

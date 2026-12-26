@@ -16,6 +16,7 @@
 
     $home_ = 'https://delivery.simgit.io'
     $server = if ($env:DELIVERY_SERVER) { $env:DELIVERY_SERVER.TrimEnd('/') } else { $home_ }
+    if ($server -notmatch '://') { $server = "https://$server" } # without it, the open line is taken
     $folder = if ($env:DELIVERY_BIN) { $env:DELIVERY_BIN } else { Join-Path $env:LOCALAPPDATA 'Programs\delivery' }
     # Older versions of Windows do not offer it by themselves.
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -28,6 +29,10 @@
     $folder = (New-Item -ItemType Directory -Force -Path $folder).FullName
     $program = Join-Path $folder 'delivery.exe'
     if (Test-Path -LiteralPath $program -PathType Container) { Stop-Here "$program is a folder, so the program cannot have this name" }
+    # Every program of ours holds the name of its repository.
+    if ((Test-Path -LiteralPath $program) -and -not [IO.File]::ReadAllText($program, [Text.Encoding]::ASCII).Contains('simgit-delivery-cli')) {
+        Stop-Here "$program is another program, and it stays. Name another folder in DELIVERY_BIN"
+    }
     # What comes is checked next to its place. Only the last step gives it its name, so an older program is
     # there and works until then.
     $new = Join-Path $folder ('new-' + [guid]::NewGuid().ToString('N') + '.exe')
@@ -56,7 +61,8 @@
 
     if (($env:PATH -split [IO.Path]::PathSeparator) -notcontains $folder) {
         Write-Host 'Your terminal does not look for programs in this folder yet. Type this line, and then open a new terminal:'
-        Write-Host "  [Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ';$folder', 'User')"
+        $quoted = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($folder)
+        Write-Host "  [Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ';$quoted', 'User')"
     }
     $login = if ($server -eq $home_) { 'delivery login' } else { "delivery login --server $server" }
     Write-Host "Next, make an access key in Settings on $server, and type: $login"
