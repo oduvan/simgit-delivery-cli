@@ -77,6 +77,12 @@ type Count struct {
 	Cash     *int64 `json:"cash"`   // missing when the city could not say it any more
 }
 
+// Unfit is what a runner says that is too old or too new for this CLI.
+type Unfit struct {
+	error
+	Code string
+}
+
 // BadStart is an error of what the runner was given, such as a setting that is not allowed.
 type BadStart struct{ error }
 
@@ -242,6 +248,9 @@ func (r *run) waitForCity(ctx context.Context, c *city) error {
 			case "error":
 				err := errors.New(show.Clean(deref(m.Text)))
 				c.end()
+				if m.Code != nil {
+					return Unfit{err, *m.Code}
+				}
 				if c.cmd.ProcessState.ExitCode() == 2 {
 					return BadStart{err}
 				}

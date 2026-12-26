@@ -49,8 +49,12 @@ func Play() (status int, played bool) {
 		}
 		return 0, true
 	case len(os.Args) == 3 && os.Args[1] == "env" && os.Args[2] == "GOVERSION":
-		fmt.Println(os.Getenv("FAKE_GO"))
-		return 0, true
+		says, breaks := strings.CutSuffix(os.Getenv("FAKE_GO"), "!")
+		if here, _ := os.Getwd(); !same(here, os.TempDir()) {
+			says = "" // in the folder of a program Go may be another one, and get it first
+		}
+		fmt.Println(says)
+		return map[bool]int{true: 1}[breaks], true
 	case len(os.Args) == 3 && os.Args[1] == "env": // a newer Go is on its way, and does not come
 		told := make(chan os.Signal, 1)
 		signal.Notify(told, os.Interrupt)
@@ -108,6 +112,12 @@ func (s *Screen) String() string {
 
 func ptr[T any](v T) *T { return &v }
 
+func same(a, b string) bool {
+	one, err := os.Stat(a)
+	two, err2 := os.Stat(b)
+	return err == nil && err2 == nil && os.SameFile(one, two)
+}
+
 // fakeRunner speaks as the runner does. It holds no rule of the game. While it runs, a file with
 // its name lies in FAKE_HOME: one that stays was not ended in order.
 func fakeRunner(does string) int {
@@ -136,6 +146,12 @@ func fakeRunner(does string) int {
 		return 0
 	case "refuses":
 		tell(deliveryapi.RunnerMessage{Type: "error", Text: ptr("the seed must be a \x1b[31mnumber")})
+		return 2
+	case "does not fit":
+		tell(deliveryapi.RunnerMessage{Type: "error", Text: ptr("this needs version 9 \x1b[31mof the player API"), Code: ptr("tool_too_new")})
+		return 2
+	case "is newer":
+		tell(deliveryapi.RunnerMessage{Type: "error", Text: ptr("the game needs version 9 or a newer one"), Code: ptr("tool_too_old")})
 		return 2
 	case "cannot":
 		tell(deliveryapi.RunnerMessage{Type: "error", Text: ptr("the disk is full")})

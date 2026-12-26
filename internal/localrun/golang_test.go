@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -72,7 +73,8 @@ require github.com/oduvan/simgit-delivery-go v0.4.0
 replace github.com/oduvan/simgit-delivery-go => ../nowhere
 `
 	r := tryGo(t, "plays", "cars/main.go", map[string]string{
-		"cars/go.mod": mod, "cars/go.sum": "", "cars/plan/plan.go": "package plan\n\nconst Name = \"the plan\"\n",
+		"cars/.git/HEAD": "", // a repository that git does not want to look at, such as one of another user
+		"cars/go.mod":    mod, "cars/go.sum": "", "cars/plan/plan.go": "package plan\n\nconst Name = \"the plan\"\n",
 		"cars/main.go": `package main
 
 import (
@@ -100,7 +102,7 @@ func main() {
 	r.Programs = append(r.Programs, Program{File: filepath.Join(r.home, "cars/rival/main.go"), Name: "rival", Company: "Rival"},
 		Program{File: filepath.Join(r.home, "old/main.py"), Name: "main.py", Company: "Old"})
 	r.In, r.Start.Until = strings.NewReader("a word\n"), ptr(int64(5))
-	r.Env = append(r.Env, "MINE=kept", "PYTHONPATH=/my/own", "GOFLAGS=-mod=vendor", "GOWORK="+filepath.Join(r.home, "go.work"))
+	r.Env = append(r.Env, "MINE=kept", "PYTHONPATH=/my/own", "GOFLAGS=-mod=vendor", "GO111MODULE=off", "GOWORK="+filepath.Join(r.home, "go.work"))
 	s, err := r.run(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -226,6 +228,62 @@ func TestCtrlCWhileGoIsAtWork(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(r.home, "go-was-told")); err != nil {
 		t.Error("Go was not told")
+	}
+}
+
+// The player's Go runs what the player's go.mod names. It learns no access key.
+func TestGoGetsNoKey(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the Go of this test is a shell script")
+	}
+	r := tryGo(t, "plays", "main.go", map[string]string{"go.mod": plainMod, "main.go": waits})
+	script := filepath.Join(r.home, "go")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"key:$DELIVERY_KEY mine:$MINE\" >>\""+r.home+"/keys\"\nexec \""+r.Go+"\" \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.Go, r.Start.Until, r.Env = script, ptr(int64(5)), append(r.Env, "MINE=kept")
+	if _, err := r.run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	keys, _ := os.ReadFile(filepath.Join(r.home, "keys"))
+	if lines := strings.Split(strings.TrimSpace(string(keys)), "\n"); len(lines) < 3 || slices.ContainsFunc(lines, func(l string) bool { return l != "key: mine:kept" }) {
+		t.Errorf("Go is told\n%s", keys)
+	}
+}
+
+// A folder of a killed run goes away with the next run in Go. That nothing is left at all is checked by tryGo.
+func TestARunRemovesWhatAKilledOneLeft(t *testing.T) {
+	r := tryGo(t, "plays", "main.go", map[string]string{"go.mod": plainMod, "main.go": waits})
+	folder, old := filepath.Join(os.TempDir(), front+"old"), time.Now().Add(-2*forgotten)
+	if err := errors.Join(os.Mkdir(folder, 0o700), os.Chtimes(folder, old, old)); err != nil {
+		t.Fatal(err)
+	}
+	r.Start.Until = ptr(int64(5))
+	if _, err := r.run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What the CLI says for a debugger can be typed, also where the temporary files are in a folder with a space.
+func TestTheBuildFlagsInAFolderWithASpace(t *testing.T) {
+	r := tryGo(t, "plays", "main.go", map[string]string{"go.mod": plainMod, "main.go": waits})
+	folder := filepath.Join(r.home, "my files")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", folder)
+	t.Setenv("TMP", folder) // on Windows
+	r.Debug = true
+	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+	go func() {
+		for ctx.Err() == nil && !strings.Contains(r.out.String(), "DELIVERY_SOCKET=") {
+			time.Sleep(10 * time.Millisecond)
+		}
+		stop()
+	}()
+	_, _ = r.run(ctx) // it is stopped once it has said how to start the program
+	if !regexp.MustCompile(`the build flags   '-modfile=.*my files.*1\.mod' -mod=readonly\n`).MatchString(r.out.String()) {
+		t.Errorf("it says\n%s", r.out)
 	}
 }
 

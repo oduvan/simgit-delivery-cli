@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oduvan/simgit-delivery-cli/internal/client"
 	"github.com/oduvan/simgit-delivery-cli/internal/deliveryapi"
 	"github.com/oduvan/simgit-delivery-cli/internal/localrun/fakes"
 )
@@ -227,6 +228,33 @@ func TestARunThatCannotStart(t *testing.T) {
 	}
 }
 
+// A runner and this CLI may be of versions that do not fit together: when an old runner was kept, or when the
+// CLI was. The number says it, so that a script does not take it for a mistake in the line.
+func TestARunnerThatDoesNotFit(t *testing.T) {
+	h := newAtHome(t, "does not fit")
+	run := []string{"run", h.has("main.py", "wait"), "--new", "--python", h.self}
+	_, note, number := h.types(run...)
+	if number != Unfit || !strings.Contains(note, "this needs version 9 ") || strings.Contains(note, "--offline") {
+		t.Errorf("it ends with %d: %s", number, note)
+	}
+	if told := h.told().Tool; told == nil || *told != client.Tool {
+		t.Errorf("the runner is told that this is %v", told)
+	}
+	h.fails(Unfit, "this needs version 9 ·[31mof the player API. That is the runner that was used last. A run without --offline gets the newest one", append(run, "--offline")...)
+	out, _, number := h.types(append(run, "--json")...)
+	if lines := strings.Split(strings.TrimSpace(out), "\n"); number != Unfit || !strings.HasSuffix(lines[len(lines)-1], `"error":"this needs version 9 ·[31mof the player API"}`) || !strings.Contains(lines[len(lines)-1], `"code":"tool_too_new"`) {
+		t.Errorf("as data it ends with %d: %s", number, out)
+	}
+
+	// Another runner does not help a CLI that is too old.
+	h = newAtHome(t, "is newer")
+	run[1] = h.has("main.py", "wait")
+	h.fails(Unfit, "the game needs version 9 or a newer one", run...)
+	if _, note, number := h.types(append(run, "--offline")...); number != Unfit || strings.Contains(note, "--offline") {
+		t.Errorf("a CLI that is too old ends with %d: %s", number, note)
+	}
+}
+
 // TestALocalRunInGo needs no Python, and the run of a program in Python needs no Go.
 func TestALocalRunInGo(t *testing.T) {
 	h := newAtHome(t, "plays")
@@ -261,9 +289,13 @@ func TestTheGoOfALocalRun(t *testing.T) {
 	h := newAtHome(t, "plays")
 	file := h.has("main.go", "package main")
 	h.fails(Broke, "there is no no-such-go on this machine, and your program needs Go 1.24 or newer", "run", file, "--new", "--go", "no-such-go")
-	for says, words := range map[string]string{"go1.23.9": "is Go 1.23.9, and your program needs 1.24 or newer", "go1.9": "is Go 1.9", "hello": "does not say its version", "": "does not say its version"} {
+	for says, words := range map[string]string{"go1.23.9": "is Go 1.23.9, and your program needs 1.24 or newer", "go1.9": "is Go 1.9", "hello": "does not say its version", "": "does not say its version", "go1.27.4!": "does not say its version"} {
 		t.Setenv("FAKE_GO", says)
 		h.fails(Broke, words, "run", file, "--new", "--go", h.self)
+	}
+	t.Setenv("FAKE_GO", "go1.24")
+	if path, err := golang(t.Context(), h.self, os.Environ()); err != nil || path != h.self {
+		t.Errorf("the oldest Go that will do is taken as %q, %v", path, err)
 	}
 	for said, want := range map[string]string{"go1.27.4\n": "go1.27.4", "devel go1.29-0a1b2c3 Fri Dec 25 10:00:00 2026 +0000 linux/arm64": "go1.29", "go1.25.1 X:synctest": "go1.25.1", "gofast": ""} {
 		if is := goVersion(said); is != want {

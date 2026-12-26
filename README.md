@@ -39,7 +39,7 @@ Look at it: http://127.0.0.1:53211/cities/1
   other in Go. `--speed full` goes as fast as it can. `--debug` waits until you start the program in
   your editor or your debugger. `delivery help run` lists every option.
 - The first run downloads the runner from the server and checks it. After that, a run downloads one
-  only when the rules of the game changed. `--offline` does not ask the server at all.
+  only when the game has a newer one. `--offline` does not ask the server at all.
   `delivery runner list` shows the runners on your machine, and `delivery runner clean` removes all
   but the newest.
 - Your programs get the environment of your terminal, but never your access key.
@@ -56,13 +56,28 @@ Look at it: http://127.0.0.1:53211/cities/1
 - A call ends with a number: **0** it worked, **1** the CLI broke, **2** the line cannot be read, or
   names something that is not there, **3** the game refused it, **4** you are not allowed to do it,
   **5** the server could not be reached or could not answer. A local run also has **6**, a program
-  ended by itself or does not build, and **7**, the run could not have its starting point. **130** means
+  ended by itself or does not build, and **7**, the run could not have its starting point. **8** says that
+  this CLI and the game do not fit together, because one of them is too old: see below. **130** means
   that you pressed Ctrl-C. "I could not find out" never looks like "it worked".
 - When the answer to a command got lost, the CLI asks again, and the game does the command once. When
   no answer comes at all, it ends with 5 and says that the command may have been done. Look before
   you send it again.
 - `DELIVERY_KEY`, `DELIVERY_CITY` and `DELIVERY_SERVER` in the environment take the place of
   `delivery login`, `delivery use` and `--server`, and go before what you chose with them.
+
+## When the CLI and the game do not fit
+
+The game changes, and your CLI does not change by itself. It tells the game which version of the player
+API it was made for, and the game says when the two no longer fit. The command is then not done, and the
+CLI ends with 8 and says what to do:
+
+- **The CLI is too old**: get the new one.
+- **The CLI is too new**: the game is older than it. This happens for some minutes while the game gets its
+  new version, or with a server of your own that you did not update.
+
+The same goes for a runner and the CLI. A local run takes the newest runner by itself, so there it only
+happens with an old CLI, or with `--offline`. `delivery version` says which version of the API your CLI was
+made for, and the oldest one that it works with.
 
 ## Your access key
 

@@ -388,6 +388,53 @@ func TestWhatACommandEndsWith(t *testing.T) {
 	p.fails(NoServer, "does not answer", "show", "me")
 }
 
+// The game got a new version, and this CLI is too old for it. Every call says so, once, and nothing is done.
+func TestACLIThatIsTooOld(t *testing.T) {
+	g := newGame(t)
+	p := signedIn(t, g)
+	const no = `400 {"error":"this was made for version 1 of the player API. Get the new CLI","code":"tool_too_old"}`
+	for _, route := range []string{"GET /api/key", "GET /api/cities", "GET /api/cities/3", "GET /api/cities/3/data/me", "GET /api/cities/3/data/city", "GET /api/cities/3/changes", "POST /api/cities/3/commands", "GET /api/runners", statusRoute} {
+		g.set(route, no)
+	}
+	file := filepath.Join(p.dir, "main.py")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_PYTHON", "3 14")
+	for _, line := range [][]string{command(), {"cities"}, {"use", "3"}, {"status"}, {"show", "me"}, {"changes"}, {"code", "status"}, {"run", file, "--new", "--python", self}} {
+		_ = g.last()
+		out, note, number := p.types(line...)
+		if number != Unfit || out != "" || !strings.HasSuffix(note, "delivery: this was made for version 1 of the player API. Get the new CLI\n") {
+			t.Errorf("%v ends with %d and says %q, %q", line, number, out, note)
+		}
+		if seen := g.last(); len(seen) != 1 {
+			t.Errorf("%v asks the game %d times", line, len(seen))
+		}
+	}
+	if out, _, number := p.types(append(command(), "--json")...); number != Unfit || out != `{"code":"tool_too_old","error":"this was made for version 1 of the player API. Get the new CLI"}`+"\n" {
+		t.Errorf("as data it ends with %d and says %q", number, out)
+	}
+}
+
+// What the CLI says about itself is said without any server.
+func TestTheVersion(t *testing.T) {
+	p := &player{t: t, env: map[string]string{"DELIVERY_SERVER": "http://127.0.0.1:1"}, dir: t.TempDir(), ctx: t.Context()}
+	if out, want := p.works("version"), fmt.Sprintf("Made for version %d of the player API. It works with a game that has version %d or a newer one.\n", deliveryapi.APIVersion, deliveryapi.APIOldest); !strings.HasPrefix(out, "delivery ") || !strings.HasSuffix(out, want) {
+		t.Errorf("it says %q", out)
+	}
+	var said struct {
+		Version     string
+		API, Oldest int
+	}
+	if out := p.works("version", "--json"); json.Unmarshal([]byte(out), &said) != nil || said.API != deliveryapi.APIVersion || said.Oldest != deliveryapi.APIOldest {
+		t.Errorf("as data it says %q", out)
+	}
+}
+
 func TestAnyTextCanBeAValue(t *testing.T) {
 	g := newGame(t)
 	p := signedIn(t, g)

@@ -345,6 +345,15 @@ func TestTheLastWordOfAProgram(t *testing.T) {
 	}
 }
 
+// Only Go ends a program with 2 when it stops it. In another language 2 is what the program chose.
+func TestAProgramInPythonThatEndsWithTwo(t *testing.T) {
+	faster(t)
+	s, err := try(t, "waits for nobody", "crash-later 2").run(context.Background())
+	if err != nil || s.Ended != Crashed || s.Programs[0].Errors != 0 {
+		t.Errorf("%+v, %v", s, err)
+	}
+}
+
 // TestTheFirstEndCounts: while the last word of a program is on its way, another program may end
 // or leave, and the player may press Ctrl-C.
 func TestTheFirstEndCounts(t *testing.T) {
@@ -418,9 +427,16 @@ func TestARunnerThatDoesNotDoItsPart(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %+v, %v, want %q", does, s, err, want)
 		}
+		if errors.As(err, new(Unfit)) {
+			t.Errorf("%s: the player is told that the two do not fit", does)
+		}
 		if bad := errors.As(err, new(BadStart)); bad != (does == "refuses") {
 			t.Errorf("%s: the player is told that the start is bad: %t", does, bad)
 		}
+	}
+	var unfit Unfit
+	if _, err := try(t, "does not fit", "wait").run(context.Background()); !errors.As(err, &unfit) || unfit.Code != "tool_too_new" || err.Error() != "this needs version 9 ·[31mof the player API" {
+		t.Errorf("a runner that does not fit: %v", err)
 	}
 	r := try(t, "plays", "wait")
 	r.Runner = filepath.Join(r.home, "nothing")

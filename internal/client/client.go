@@ -16,9 +16,12 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/oduvan/simgit-delivery-cli/internal/deliveryapi"
 )
 
 // Why says what kind of error it is. Each kind has its own number when a call ends.
@@ -31,7 +34,17 @@ const (
 	NotAllowed
 	// NoAnswer: the server could not be reached, or did not give an answer of the game.
 	NoAnswer
+	// Unfit: this CLI and the game do not fit together, because one of them is too old for the other.
+	Unfit
 )
+
+// Unfits are the codes with which the game, or a runner, says that a tool does not fit it.
+var Unfits = []string{"tool_too_old", "tool_too_new"}
+
+// Tool is what the CLI says about itself with every request: for which version of the player API it was
+// made, and the oldest version of the game it works with. The other side knows from that whether the two
+// fit together, before it does anything.
+var Tool = fmt.Sprintf("cli %d %d", deliveryapi.APIVersion, deliveryapi.APIOldest)
 
 // Error is a request that was not answered with what was asked for.
 type Error struct {
@@ -172,6 +185,7 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, sen
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.Agent)
+	req.Header.Set("Delivery-Tool", Tool)
 	if c.Key != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Key)
 	}
@@ -211,6 +225,8 @@ func refused(status int, text []byte, server string) error {
 	_ = json.Unmarshal(text, &said)
 	why, perhaps := NoAnswer, status >= 500
 	switch {
+	case slices.Contains(Unfits, said.Code):
+		why = Unfit
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		why = NotAllowed
 	case status == http.StatusTooManyRequests:

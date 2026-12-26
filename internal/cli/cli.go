@@ -30,6 +30,7 @@ const (
 	NoServer     = 5   // the server could not be reached, or could not answer
 	ProgramEnded = 6   // in a local run a program ended
 	NoStart      = 7   // a local run could not have its starting point
+	Unfit        = 8   // this CLI and the game do not fit together: one of them is too old
 	Stopped      = 130 // the player pressed Ctrl-C
 )
 
@@ -107,7 +108,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 	case errors.As(err, &end):
 		number = end.number
 	case errors.As(err, &asked):
-		number, code = map[client.Why]int{client.Wrong: BadLine, client.NotAllowed: NotAllowed, client.NoAnswer: NoServer}[asked.Why], asked.Code
+		number, code = map[client.Why]int{client.Wrong: BadLine, client.NotAllowed: NotAllowed, client.NoAnswer: NoServer, client.Unfit: Unfit}[asked.Why], asked.Code
 		if asked.Why == client.Wrong && code != "" {
 			number = Refused // the line is good, and the game says no
 		}

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/oduvan/simgit-delivery-cli/internal/calls"
+	"github.com/oduvan/simgit-delivery-cli/internal/client"
 	"github.com/oduvan/simgit-delivery-cli/internal/deliveryapi"
 	"github.com/oduvan/simgit-delivery-cli/internal/localrun"
 	"github.com/oduvan/simgit-delivery-cli/internal/runner"
@@ -100,6 +101,7 @@ func (c *call) run() error {
 		return err
 	}
 	cfg.Runner = r.Path
+	cfg.Start.Tool = &client.Tool
 	if c.options.has("open") {
 		cfg.Open = c.Browser
 	}
@@ -113,6 +115,14 @@ func (c *call) run() error {
 	var bad localrun.BadStart
 	if errors.As(err, &bad) {
 		return badLine("%v", bad)
+	}
+	var unfit localrun.Unfit
+	if errors.As(err, &unfit) {
+		how := ""
+		if unfit.Code == "tool_too_new" && c.options.has("offline") {
+			how = ". That is the runner that was used last. A run without --offline gets the newest one"
+		}
+		return &client.Error{Why: client.Unfit, Code: unfit.Code, Sentence: err.Error() + how}
 	}
 	if errors.As(err, new(localrun.NotBuilt)) {
 		return &ended{ProgramEnded, err.Error()}
@@ -330,6 +340,10 @@ func (c *call) theRunner() (runner.Runner, error) {
 		return runner.Runner{}, err
 	}
 	r, err := store.Get(c.ctx, cl, func(text string) { c.note("%s", text) })
+	var asked *client.Error
+	if errors.As(err, &asked) && asked.Why == client.Unfit {
+		return r, err
+	}
 	if err != nil && c.ctx.Err() == nil {
 		return r, noStart("the runner could not be had: %v. With --offline a run uses the one that is on this machine", err)
 	}

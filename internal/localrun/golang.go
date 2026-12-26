@@ -90,7 +90,7 @@ func (r *run) module(ctx context.Context, p Program, to string) error {
 		return err
 	}
 	from := strings.TrimSpace(found)
-	if from == "" || from == os.DevNull {
+	if from == os.DevNull {
 		return NotBuilt{p.File, `There is no go.mod in its folder. Run "go mod init" there first.`}
 	}
 	for _, end := range []string{".mod", ".sum"} {
@@ -113,7 +113,7 @@ func (r *run) module(ctx context.Context, p Program, to string) error {
 	if err := json.Unmarshal([]byte(said), &mod); err != nil {
 		return fmt.Errorf("go mod edit says what cannot be read: %w", err)
 	}
-	edit := []string{"mod", "edit", "-droprequire=" + library, "-dropreplace=" + library, "-toolchain=none"}
+	edit := []string{"mod", "edit", "-droprequire=" + library, "-dropreplace=" + library}
 	if version.Compare("go"+mod.Go, "go"+OldestGo) < 0 {
 		edit = append(edit, "-go="+OldestGo) // a module cannot be older than the library it uses
 	}

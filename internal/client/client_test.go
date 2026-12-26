@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/oduvan/simgit-delivery-cli/internal/deliveryapi"
 )
 
 const key = "dlv_a-key-that-nobody-may-see"
@@ -103,6 +106,30 @@ func TestTheGameSaysWhy(t *testing.T) {
 		why(t, err, want)
 		if err.Error() != "this is why" {
 			t.Errorf("%d: the error is %q", status, err)
+		}
+	}
+}
+
+// Every request says which version the CLI is. Without a fitting one nothing is tried again.
+func TestAGameThatDoesNotFit(t *testing.T) {
+	for _, code := range Unfits {
+		var asked atomic.Int32
+		c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+			asked.Add(1)
+			if said := r.Header.Get("Delivery-Tool"); said != fmt.Sprintf("cli %d %d", deliveryapi.APIVersion, deliveryapi.APIOldest) {
+				t.Errorf("%s %s says it is %q", r.Method, r.URL.Path, said)
+			}
+			answer(w, 400, `{"error":"this is why","code":"`+code+`"}`)
+		})
+		_, err := c.Get(t.Context(), "/api/x")
+		why(t, err, Unfit)
+		_, err = c.Send(t.Context(), "/api/x", struct{}{})
+		why(t, err, Unfit)
+		if e := (*Error)(nil); !errors.As(err, &e) || e.Code != code || e.Perhaps || e.Sentence != "this is why" {
+			t.Errorf("the error is %+v", e)
+		}
+		if n := asked.Load(); n != 2 {
+			t.Errorf("the game was asked %d times", n)
 		}
 	}
 }
