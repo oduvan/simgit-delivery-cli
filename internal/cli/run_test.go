@@ -25,6 +25,7 @@ func TestMain(m *testing.M) {
 	if status, played := fakes.Play(); played {
 		os.Exit(status)
 	}
+	pause = 0
 	os.Exit(m.Run())
 }
 

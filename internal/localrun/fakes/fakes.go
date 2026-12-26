@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
@@ -25,11 +26,24 @@ import (
 // when it was started for the tests. What each part does is said by a word: for the runner in
 // FAKE_RUNNER, for a program in its start file. FAKE_PYTHON is the version Python says.
 func Play() (status int, played bool) {
+	if home := os.Getenv("FAKE_TELLS"); home != "" && len(os.Args) != 2 {
+		part := map[int]string{1: "runner", 3: "python", 4: "program"}[len(os.Args)]
+		_ = os.WriteFile(filepath.Join(home, "key-of-"+part), []byte(os.Getenv("DELIVERY_KEY")), 0o600)
+	}
 	switch {
+	case os.Getenv("FAKE_CHILD") == "child":
+		time.Sleep(30 * time.Second)
+		return 0, true
 	case len(os.Args) == 4 && os.Args[1] == "-m":
 		return fakeProgram(os.Args[3]), true
 	case len(os.Args) == 3 && os.Args[1] == "-c":
 		fmt.Println(os.Getenv("FAKE_PYTHON"))
+		if os.Getenv("FAKE_CHILD") != "" {
+			child := exec.Command(os.Args[0])
+			child.Env = append(os.Environ(), "FAKE_CHILD=child")
+			child.Stdout = os.Stdout
+			_ = child.Start()
+		}
 		return 0, true
 	case len(os.Args) == 1 && os.Getenv("FAKE_RUNNER") != "":
 		return fakeRunner(os.Getenv("FAKE_RUNNER")), true
@@ -61,7 +75,7 @@ func ptr[T any](v T) *T { return &v }
 // its name lies in FAKE_HOME: one that stays was not ended in order.
 func fakeRunner(does string) int {
 	alive := filepath.Join(os.Getenv("FAKE_HOME"), "runner-is-alive")
-	_ = os.WriteFile(alive, nil, 0o600)
+	_ = os.WriteFile(alive, []byte(strconv.Itoa(os.Getpid())), 0o600)
 	defer func() { _ = os.Remove(alive) }()
 	var mu sync.Mutex
 	tell := func(m deliveryapi.RunnerMessage) {
@@ -168,6 +182,8 @@ func fakeRunner(does string) int {
 		tell(deliveryapi.RunnerMessage{Type: "command", Company: one, Tick: ptr(int64(37)), Name: ptr("car.go_to"), Params: json.RawMessage(`{"car":"1","place":"99"}`), Answer: &deliveryapi.CommandAnswer{Code: ptr("no_route")}})
 		tell(deliveryapi.RunnerMessage{Type: "program_error", Company: one, Tick: ptr(int64(37)), Text: ptr("Traceback")})
 		tell(deliveryapi.RunnerMessage{Type: "log", Company: one, Tick: ptr(int64(37)), Text: ptr("a\nb\x1b[2J")})
+		fmt.Println(`{"type":"event","company":"1","tick":38,"event":{"name":"idle","car":"9\u001b[31m","why":"started"}}`)
+		fmt.Println(`{"type":"command","company":"77","tick":38,"name":"car.go_to","params":{"car":"9","place":"\u001b[2J1","reason":"a\u001b[31mb"}}`)
 		fmt.Println(`{"type":"weather","tick":38,"rain":true}`)
 		fmt.Println(`this is no message`)
 		fmt.Println(`{"type":"event","tick":39}`)

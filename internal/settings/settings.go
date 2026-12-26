@@ -53,9 +53,16 @@ func Load(path string) (*Settings, error) {
 	return s, nil
 }
 
-// Set changes what is kept for one server, and writes the file.
-func (s *Settings) Set(server string, to Server) error {
-	if to == (Server{}) {
+// Change changes what is kept for one server, and writes the file. It reads the file again first:
+// a second call may have changed something else in the meantime, and that stays.
+func (s *Settings) Change(server string, change func(*Server)) error {
+	now, err := Load(s.path)
+	if err != nil {
+		return err
+	}
+	s.Servers = now.Servers
+	to := s.Servers[server]
+	if change(&to); to == (Server{}) {
 		delete(s.Servers, server)
 	} else {
 		s.Servers[server] = to

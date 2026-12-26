@@ -21,12 +21,83 @@ ended, 7 a local run could not have its starting point, 130 you stopped it with 
 Instead of signing in, a program can set DELIVERY_KEY, DELIVERY_CITY and DELIVERY_SERVER.
 `
 
+// helped is the help about one call, as data.
+type helped struct {
+	Usage   string       `json:"usage"`
+	Text    string       `json:"text"`
+	Params  []helpedPart `json:"params,omitempty"`
+	Options []helpedPart `json:"options,omitempty"`
+}
+
+type helpedPart struct {
+	Name     string   `json:"name"`
+	Text     string   `json:"text"`
+	Optional bool     `json:"optional,omitempty"`
+	Values   []string `json:"values,omitempty"`
+}
+
+func parts(rows [][]string) []helpedPart {
+	all := make([]helpedPart, len(rows))
+	for i, row := range rows {
+		all[i] = helpedPart{Name: row[0], Text: row[1]}
+	}
+	return all
+}
+
+// helpAsData is the same help for a program.
+func (c *call) helpAsData() error {
+	var out struct {
+		Calls []helped     `json:"calls"`
+		Data  []helpedPart `json:"data,omitempty"`
+	}
+	for _, name := range ownNames {
+		if o := own[name]; len(c.words) == 0 || c.words[0] == name {
+			h := helped{Usage: o.usage, Text: o.text}
+			if name == "run" {
+				h.Options = parts(runHelp())
+			}
+			if name == "show" {
+				out.Data = parts(dataLines())
+			}
+			out.Calls = append(out.Calls, h)
+		}
+	}
+	found := table()
+	if len(c.words) > 0 {
+		found = nil
+		if _, ok := own[c.words[0]]; !ok {
+			found = matching(c.words)
+		}
+	}
+	for _, t := range found {
+		h := helped{Usage: Usage(t), Text: strings.TrimSpace(t.Text + " " + special[t.Name].more)}
+		for _, p := range t.Params {
+			h.Params = append(h.Params, helpedPart{p.Name, p.Text, p.Optional, p.Values})
+		}
+		out.Calls = append(out.Calls, h)
+	}
+	if len(out.Calls) == 0 {
+		return c.noSuchCall()
+	}
+	return c.asJSON(out)
+}
+
+func (c *call) noSuchCall() error {
+	return badLine("there is no call %q. All of them: delivery help", strings.Join(c.words, " "))
+}
+
+// ownNames are the calls of the CLI's own in the order in which a player meets them.
+var ownNames = []string{"login", "logout", "use", "status", "show", "run", "runner", "version"}
+
 // help writes how every call is typed, or everything about the calls that begin with some words.
 func (c *call) help() error {
+	if c.json() {
+		return c.helpAsData()
+	}
 	if len(c.words) == 0 {
 		c.say("delivery is the CLI of the game Delivery.\n")
 		var rows [][]string
-		for _, name := range []string{"login", "logout", "use", "status", "show", "run", "runner", "version"} {
+		for _, name := range ownNames {
 			rows = append(rows, []string{own[name].usage, own[name].text})
 		}
 		c.section("", rows)
@@ -49,7 +120,7 @@ func (c *call) help() error {
 	}
 	found := matching(c.words)
 	if len(found) == 0 {
-		return badLine("there is no call %q. All of them: delivery help", strings.Join(c.words, " "))
+		return c.noSuchCall()
 	}
 	for i, t := range found {
 		if i > 0 {
@@ -104,15 +175,17 @@ func (c *call) section(title string, rows [][]string) {
 // matching are the calls whose name begins with these words. The id of a thing may stand among
 // them.
 func matching(words []string) []calls.Call {
-	var found []calls.Call
-	for _, t := range table() {
-		for _, typed := range [][]string{words, slices.Delete(slices.Clone(words), min(1, len(words)-1), min(2, len(words)))} {
+	for _, typed := range [][]string{words, slices.Delete(slices.Clone(words), min(1, len(words)-1), min(2, len(words)))} {
+		var found []calls.Call
+		for _, t := range table() {
 			n := min(len(typed), len(t.Words))
 			if n > 0 && slices.EqualFunc(typed[:n], t.Words[:n], func(a, b string) bool { return word(a) == b }) {
 				found = append(found, t)
-				break
 			}
 		}
+		if len(found) > 0 {
+			return found
+		}
 	}
-	return found
+	return nil
 }

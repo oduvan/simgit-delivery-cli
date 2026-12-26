@@ -3,7 +3,9 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,7 +49,11 @@ func (c *call) show() error {
 	if err != nil {
 		return err
 	}
-	answer, err := c.get("/api/cities/"+city+"/data/"+url.PathEscape(c.words[0]), nil)
+	var shape any
+	if i := slices.IndexFunc(calls.Data, func(d calls.Datum) bool { return d.Name == c.words[0] }); i >= 0 {
+		shape = empty(calls.Data[i].Answer)
+	}
+	answer, err := c.get("/api/cities/"+city+"/data/"+url.PathEscape(c.words[0]), shape)
 	if err != nil {
 		return err
 	}
@@ -136,6 +142,10 @@ func (c *call) status() error {
 }
 
 func whatItDoes(car deliveryapi.MyCar) string {
+	return fmt.Sprintf("%s · fuel %s of %s", does(car), number(car.Fuel), number(car.Tank))
+}
+
+func does(car deliveryapi.MyCar) string {
 	does := "on the road"
 	if n := len(car.Route); n > 0 {
 		does = "drives to place " + show.Clean(car.Route[n-1])
@@ -145,7 +155,32 @@ func whatItDoes(car deliveryapi.MyCar) string {
 	if car.Driver == nil {
 		does += ", with no driver"
 	}
-	return fmt.Sprintf("%s · fuel %s of %s", does, number(car.Fuel), number(car.Tank))
+	return does
+}
+
+// news is what changed in a company between two ticks, a line for each thing. Where a car is on its
+// way and its fuel change at every tick, so they are no news. Without a "was", everything is new.
+func news(was, now *deliveryapi.Me) []string {
+	var lines []string
+	if was == nil || was.Cash != now.Cash {
+		lines = append(lines, "cash "+number(now.Cash))
+	}
+	before := map[string]deliveryapi.MyCar{}
+	if was != nil {
+		for _, car := range was.Cars {
+			before[car.ID] = car
+		}
+	}
+	for _, car := range now.Cars {
+		if old, ok := before[car.ID]; !ok || does(old) != does(car) {
+			lines = append(lines, "car "+show.Clean(car.ID)+" "+whatItDoes(car))
+		}
+		delete(before, car.ID)
+	}
+	for _, id := range slices.Sorted(maps.Keys(before)) {
+		lines = append(lines, "car "+show.Clean(id)+" is gone")
+	}
+	return lines
 }
 
 func number(n int64) string { return show.Number(strconv.FormatInt(n, 10)) }
@@ -153,7 +188,8 @@ func number(n int64) string { return show.Number(strconv.FormatInt(n, 10)) }
 // lastTicks is how far back changes looks when nobody says since when. One answer holds as many.
 const lastTicks = 100
 
-// changes prints what happened since a tick. With --follow it goes on asking.
+// changes prints what happened since a tick, and what changed in the player's own company. With
+// --follow it goes on asking.
 func (c *call) changes(params map[string]any) error {
 	city, err := c.city()
 	if err != nil {
@@ -170,6 +206,7 @@ func (c *call) changes(params map[string]any) error {
 			since = now.Tick
 		}
 	}
+	var me *deliveryapi.Me
 	for {
 		began := time.Now()
 		var got deliveryapi.Changes
@@ -184,11 +221,18 @@ func (c *call) changes(params map[string]any) error {
 				for _, e := range t.Events {
 					c.say("tick %-6s %s", number(t.Tick), words.Event(e))
 				}
+				if t.Me == nil {
+					continue
+				}
+				for _, line := range news(me, t.Me) {
+					c.say("tick %-6s %s", number(t.Tick), line)
+				}
+				me = t.Me
 			}
 		}
 		if !c.options.has("follow") {
 			if !c.json() {
-				c.say("That is everything up to tick %s. To go on from here: delivery changes --since %d", number(got.Newest), got.Newest)
+				c.say("That is up to tick %s. With --json you also get where every car was. To go on from here: delivery changes --since %d", number(got.Newest), got.Newest)
 			}
 			return nil
 		}

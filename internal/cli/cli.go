@@ -11,10 +11,13 @@ import (
 	"io"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/oduvan/simgit-delivery-cli/internal/client"
+	"github.com/oduvan/simgit-delivery-cli/internal/output"
 	"github.com/oduvan/simgit-delivery-cli/internal/runner"
 	"github.com/oduvan/simgit-delivery-cli/internal/settings"
+	"github.com/oduvan/simgit-delivery-cli/internal/show"
 )
 
 // The numbers a call ends with. A program that uses the CLI reads them, so they never change.
@@ -30,6 +33,9 @@ const (
 	Stopped      = 130 // the player pressed Ctrl-C
 )
 
+// pause stands between two tries of a command. It is a variable only for the tests.
+var pause = time.Second
+
 // DefaultServer is the game.
 const DefaultServer = "https://delivery.simgit.io"
 
@@ -44,6 +50,7 @@ type App struct {
 	Version  string
 	Environ  []string                   // what the programs of a local run get
 	Browser  func(address string) error // opens a page
+	Terminal func() (restore func())    // remembers how the terminal is set, or nil when there is none
 }
 
 // Paths fills in where the CLI keeps its files.
@@ -70,6 +77,7 @@ func badLine(format string, args ...any) error {
 // call is one line that was typed.
 type call struct {
 	*App
+	Out     *output.Checked // in the place of the one of App
 	ctx     context.Context
 	words   []string // what is not an option
 	options options
@@ -80,9 +88,12 @@ type call struct {
 // Run does one call, and returns the number it ends with.
 func (a *App) Run(ctx context.Context, args []string) int {
 	words, given, err := split(args)
-	c := &call{App: a, ctx: ctx, words: words, options: given}
+	c := &call{App: a, Out: output.Check(a.Out), ctx: ctx, words: words, options: given}
 	if err == nil {
 		err = c.do()
+	}
+	if lost := c.Out.Err(); err == nil && lost != nil {
+		err = lost // on a full disk the answer is not there, and that is not "it worked"
 	}
 	if err == nil {
 		return Worked
@@ -104,14 +115,21 @@ func (a *App) Run(ctx context.Context, args []string) int {
 	return number
 }
 
-// complain says what went wrong. For a program it is an answer like any other.
+// complain says what went wrong. For a program it is an answer like any other. When answers cannot
+// be written, it goes where a person sees it.
 func (c *call) complain(sentence string) {
 	if c.json() {
 		text, _ := json.Marshal(map[string]string{"error": sentence})
-		c.say("%s", text)
-		return
+		if c.say("%s", text); c.Out.Err() == nil {
+			return
+		}
 	}
-	_, _ = fmt.Fprintln(c.Err, "delivery: "+sentence)
+	c.note("delivery: %s", sentence)
+}
+
+// note says something that is no part of the answer. What a server wrote may be in it.
+func (c *call) note(format string, args ...any) {
+	_, _ = fmt.Fprintln(c.Err, show.Lines(fmt.Sprintf(format, args...)))
 }
 
 func (c *call) say(format string, args ...any) { _, _ = fmt.Fprintf(c.Out, format+"\n", args...) }
@@ -178,7 +196,9 @@ func (c *call) client() (*client.Client, error) {
 	if key != "" && !printable(key) {
 		return nil, badLine("the access key holds characters that no key has. Copy it again from Settings")
 	}
-	return client.New(c.server, key, c.agent()), nil
+	cl := client.New(c.server, key, c.agent())
+	cl.Pause = pause
+	return cl, nil
 }
 
 func (c *call) agent() string {
@@ -213,16 +233,6 @@ func (c *call) send(path string, body, into any) (json.RawMessage, error) {
 		return nil, c.signIn(cl, err)
 	}
 	return answer, fits(answer, into)
-}
-
-func fits(answer json.RawMessage, into any) error {
-	if into == nil {
-		return nil
-	}
-	if err := json.Unmarshal(answer, into); err != nil {
-		return &ended{NoServer, "the server answered something this version of the CLI does not know. A newer one may"}
-	}
-	return nil
 }
 
 // signIn adds how to sign in to the error of somebody who did not.

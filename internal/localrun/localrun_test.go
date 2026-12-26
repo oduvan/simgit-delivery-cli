@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -109,6 +110,8 @@ func TestARunToItsLastTick(t *testing.T) {
 		"tick 0     car 1: go_to 14   \"near\"\n",
 		"tick 37    car 1: go_to 99   refused: no_route. No road leads there.\n",
 		"tick 37    | a\ntick 37    | b·[2J\n",
+		"tick 38    car 9·[31m is free (started)\n",
+		"tick 38    car 9: go_to ·[2J1   \"a·[31mb\"\n",
 		"tick 39    car.fly {\"high\":true}\n")
 	for _, never := range []string{"\x1b", "weather", "no message", "Traceback"} {
 		if strings.Contains(r.out.String(), never) {
@@ -185,6 +188,102 @@ func TestWhatAProgramGets(t *testing.T) {
 	}
 	r.shows("DELIVERY_SOCKET=tcp://127.0.0.1:", "PYTHONPATH=/the/library"+string(os.PathListSeparator)+"/my/own.\n",
 		"PYTHONHASHSEED=4.\n", "PYTHONUNBUFFERED=1.\n", "PYTHONSAFEPATH=1.\n", "DELIVERY_KEY=.\n", "MINE=kept.\n", "folder code1\n")
+}
+
+// TestEveryRunIsTheSame when the player says nothing about it: Python then orders a set of texts
+// in one way.
+func TestEveryRunIsTheSame(t *testing.T) {
+	r := try(t, "plays", "environment PYTHONHASHSEED")
+	r.Env = Without(r.Env, "PYTHONHASHSEED")
+	r.Start.Until = ptr(int64(5))
+	if _, err := r.run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r.shows("PYTHONHASHSEED=0.\n")
+}
+
+// until takes everything up to a line with these words.
+type until struct{ words string }
+
+func (u until) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), u.words) {
+		return 0, errors.New("no space left")
+	}
+	return len(p), nil
+}
+
+func TestTheVeryLastLineIsLost(t *testing.T) {
+	r := try(t, "plays", "wait")
+	r.Start.Until, r.JSON, r.Out = ptr(int64(5)), true, until{"finished"}
+	if s, err := r.run(context.Background()); err == nil || !strings.Contains(err.Error(), "no space left") {
+		t.Errorf("%+v, %v", s, err)
+	}
+}
+
+func TestNobodyInARunGetsTheKey(t *testing.T) {
+	r := try(t, "plays", "wait")
+	r.Start.Until, r.Env = ptr(int64(5)), append(r.Env, "FAKE_TELLS="+r.home)
+	if _, err := r.run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{"runner", "program"} {
+		if key, err := os.ReadFile(filepath.Join(r.home, "key-of-"+part)); err != nil || string(key) != "" {
+			t.Errorf("the %s got the key %q, %v", part, key, err)
+		}
+	}
+}
+
+func TestAnEnvironmentWithoutAKey(t *testing.T) {
+	if got := Without([]string{"A=1", "DELIVERY_KEY=x", "delivery_key=y", "DELIVERY_KEYS=2"}, "DELIVERY_KEY"); strings.Join(got, " ") != "A=1 DELIVERY_KEYS=2" {
+		t.Errorf("what is left is %q", got)
+	}
+	if got := Without([]string{"DELIVERY_KEY=x"}, "DELIVERY_KEY"); got == nil {
+		t.Error("an empty environment is nil, and a program would get everything")
+	}
+}
+
+// TestABrowserThatStays does not hold up the run: some openers end only with the browser.
+func TestABrowserThatStays(t *testing.T) {
+	was := opening
+	opening = 200 * time.Millisecond
+	defer func() { opening = was }()
+	r := try(t, "plays", "wait")
+	r.Start.Until = ptr(int64(5))
+	closed := make(chan struct{})
+	defer close(closed)
+	r.Open = func(string) error { <-closed; return nil }
+	began := time.Now()
+	if s, err := r.run(context.Background()); err != nil || s.Ended != Finished || time.Since(began) > 10*time.Second {
+		t.Errorf("after %v: %+v, %v", time.Since(began), s, err)
+	}
+}
+
+// some is a disk with room for so many bytes.
+type some struct {
+	mu   sync.Mutex
+	left int
+}
+
+func (s *some) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.left -= len(p); s.left < 0 {
+		return 0, errors.New("no space left")
+	}
+	return len(p), nil
+}
+
+// TestARunWhoseOutputIsLost does not go on for nobody.
+func TestARunWhoseOutputIsLost(t *testing.T) {
+	for _, data := range []bool{false, true} {
+		r := try(t, "plays", "wait")
+		r.Out, r.JSON = &some{left: 250}, data
+		ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		if _, err := r.run(ctx); err == nil || !strings.Contains(err.Error(), "no space left") || ctx.Err() != nil {
+			t.Errorf("as data %t: %v", data, err)
+		}
+		stop()
+	}
 }
 
 func TestTheFirstProgramCanBeTypedTo(t *testing.T) {
@@ -344,6 +443,10 @@ func TestARunnerThatDoesNotEnd(t *testing.T) {
 	if err != nil || s.Ended != Finished || time.Since(began) > 5*time.Second {
 		t.Errorf("after %v: %+v, %v", time.Since(began), s, err)
 	}
+	pid, err := os.ReadFile(filepath.Join(r.home, "runner-is-alive"))
+	if err != nil || runs(string(pid)) {
+		t.Errorf("the runner %s that does not end still runs, %v", pid, err)
+	}
 }
 
 func TestACityThatDoesNotSayTheCash(t *testing.T) {
@@ -397,5 +500,5 @@ func TestARunForADebugger(t *testing.T) {
 	if err != nil || s.Ended != Stopped {
 		t.Errorf("%+v, %v", s, err)
 	}
-	r.shows("The city waits for main.py. Start it in your editor or your debugger:\n", "PYTHONPATH=/the/library\n", "-m delivery main.py\n")
+	r.shows("The city waits for main.py. Start it in your editor or your debugger:\n", "PYTHONPATH=/the/library\n", "PYTHONHASHSEED=0\n", "PYTHONSAFEPATH=1\n", "-m delivery main.py\n")
 }

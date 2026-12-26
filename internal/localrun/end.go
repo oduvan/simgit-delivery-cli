@@ -133,6 +133,14 @@ func value(env []string, name string) string {
 	return ""
 }
 
-func without(env []string, name string) []string {
-	return slices.DeleteFunc(slices.Clone(env), func(pair string) bool { return strings.HasPrefix(pair, name+"=") })
+// Without is an environment without one variable. It is never nil, because a program that is started
+// with nil gets the whole environment. Windows takes small and large letters for the same.
+func Without(env []string, name string) []string {
+	left := make([]string, 0, len(env))
+	for _, pair := range env {
+		if n, _, _ := strings.Cut(pair, "="); !strings.EqualFold(n, name) {
+			left = append(left, pair)
+		}
+	}
+	return left
 }

@@ -2,12 +2,14 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/oduvan/simgit-delivery-cli/internal/calls"
+	"github.com/oduvan/simgit-delivery-cli/internal/client"
 	"github.com/oduvan/simgit-delivery-cli/internal/deliveryapi"
 	"github.com/oduvan/simgit-delivery-cli/internal/show"
 	"github.com/oduvan/simgit-delivery-cli/internal/words"
@@ -21,7 +23,7 @@ var special = map[string]struct {
 	do      func(*call, map[string]any) error
 }{
 	"cities":  {nil, "", (*call).cities},
-	"changes": {[]string{"follow"}, "Without a tick it shows the last 100. With --follow it goes on, and prints what comes.", (*call).changes},
+	"changes": {[]string{"follow"}, "Without a tick it shows the last 100. With --follow it goes on and prints what comes, from now or from the tick you name.", (*call).changes},
 }
 
 // typed does a call of the generated table.
@@ -30,7 +32,7 @@ func (c *call) typed() error {
 		c.words = []string{"memory"}
 		return own["show"].do(c)
 	}
-	t, id, rest, err := find(c.words)
+	t, id, rest, err := find(c.words, table())
 	if err != nil {
 		return err
 	}
@@ -73,7 +75,7 @@ func (c *call) command(city string, t calls.Call, params map[string]any) error {
 	var a deliveryapi.CommandAnswer
 	answer, err := c.send("/api/cities/"+city+"/commands", map[string]any{"name": t.Name, "params": params}, &a)
 	if err != nil {
-		return err
+		return perhaps(err)
 	}
 	if c.json() {
 		c.say("%s", oneLine(answer))
@@ -89,8 +91,11 @@ func (c *call) command(city string, t calls.Call, params map[string]any) error {
 }
 
 func (c *call) operation(city string, t calls.Call, params map[string]any) error {
-	answer, err := c.send("/api/cities/"+city+"/operations/"+url.PathEscape(t.Name), params, nil)
+	answer, err := c.send("/api/cities/"+city+"/operations/"+url.PathEscape(t.Name), params, empty(t.Answer))
 	if err != nil {
+		if t.Answer == struct{}{} { // it answers nothing, so it changes something
+			err = perhaps(err)
+		}
 		return err
 	}
 	// Somebody who asks whether a command can be sent wants the number a sent one would end with.
@@ -116,6 +121,15 @@ func (c *call) operation(city string, t calls.Call, params map[string]any) error
 		return &ended{Refused, ""}
 	}
 	return nil
+}
+
+// perhaps adds to the error of a call that changes something that it may have done so all the same.
+func perhaps(err error) error {
+	var e *client.Error
+	if errors.As(err, &e) && e.Perhaps {
+		return &ended{NoServer, e.Sentence + ". The game may have done it all the same, so look before you send it again"}
+	}
+	return err
 }
 
 // oneLine is an answer as one line, as programs read it. It is JSON already.
@@ -147,11 +161,11 @@ func word(s string) string { return strings.ReplaceAll(s, "_", "-") }
 
 func option(param string) string { return word(param) }
 
-// find looks up which call the words name. It returns the id of the thing the call is sent to, and
+// find looks up which of these calls the words name. It returns the id of the thing the call is sent to, and
 // the words after the name.
-func find(words []string) (t calls.Call, id string, rest []string, err error) {
+func find(words []string, among []calls.Call) (t calls.Call, id string, rest []string, err error) {
 	var near []calls.Call
-	for _, t := range table() {
+	for _, t := range among {
 		if t.Words[0] != word(words[0]) {
 			continue
 		}
@@ -203,8 +217,11 @@ func values(t calls.Call, words []string, given options) (map[string]any, error)
 			if len(words) == 0 {
 				return nil, badLine("a command belongs after it: %s", Usage(t))
 			}
-			inner, id, rest, err := find(words)
+			inner, id, rest, err := find(words, calls.Commands)
 			if err != nil {
+				if _, _, _, known := find(words, table()); known == nil {
+					return nil, badLine("%q is no command, and only a command can be asked about. The commands: delivery help", strings.Join(words, " "))
+				}
 				return nil, err
 			}
 			of, err := values(inner, rest, options{})

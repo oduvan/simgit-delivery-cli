@@ -14,8 +14,10 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -35,6 +37,7 @@ const (
 type Error struct {
 	Why      Why
 	Sentence string
+	Perhaps  bool // the server may have done it all the same: the request went out, and no answer came
 }
 
 func (e *Error) Error() string { return e.Sentence }
@@ -50,6 +53,9 @@ const (
 	// tries is how often a command goes out when its answer gets lost. The server does it only
 	// once, because each time it carries the same sender's id.
 	tries = 3
+	// again is how long after the first try a command may still go out again. The server remembers
+	// the sender's id for 100 ticks, and after that it would do the same command a second time.
+	again = time.Minute
 )
 
 // Client talks to one server.
@@ -59,11 +65,16 @@ type Client struct {
 	Agent  string // what the client calls itself
 	Pause  time.Duration
 	http   http.Client
+	now    func() time.Time
 }
+
+// wall is the time on the clock on the wall. Go's other clock stands still while a laptop sleeps,
+// and the city does not.
+func wall() time.Time { return time.Now().Round(0) }
 
 // New returns a client for a server.
 func New(server, key, agent string) *Client {
-	return &Client{Server: server, Key: key, Agent: agent, Pause: time.Second, http: http.Client{
+	return &Client{Server: server, Key: key, Agent: agent, Pause: time.Second, now: wall, http: http.Client{
 		Timeout: timeout,
 		// A key goes to the server it was made for. No answer can send it elsewhere.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -113,15 +124,25 @@ func (c *Client) Send(ctx context.Context, path string, body any) (json.RawMessa
 		return nil, err
 	}
 	sender := SenderID()
+	first := c.now()
+	perhaps := false
 	for try := 1; ; try++ {
 		answer, err := c.once(ctx, http.MethodPost, path, text, sender)
 		var e *Error
-		if err == nil || !errors.As(err, &e) || e.Why != NoAnswer || try == tries || ctx.Err() != nil {
+		if err == nil || !errors.As(err, &e) {
 			return answer, err
+		}
+		perhaps = perhaps || e.Perhaps
+		e.Perhaps = perhaps
+		if e.Why != NoAnswer || try == tries {
+			return nil, err
 		}
 		select {
 		case <-time.After(c.Pause):
 		case <-ctx.Done():
+			return nil, err
+		}
+		if waited := c.now().Sub(first); waited < 0 || waited > again {
 			return nil, err
 		}
 	}
@@ -130,6 +151,11 @@ func (c *Client) Send(ctx context.Context, path string, body any) (json.RawMessa
 func (c *Client) once(ctx context.Context, method, path string, body []byte, sender string) (json.RawMessage, error) {
 	if c.Key != "" && strings.HasPrefix(c.Server, "http://") && !own(c.Server) {
 		return nil, fail(NotAllowed, "%s is not https, and anybody on the way could read the access key. It was not sent", c.Server)
+	}
+	var out atomic.Bool // whether anything was sent, so that the server may have read it
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { out.Store(true) }})
+	lost := func(format string, args ...any) error {
+		return &Error{Why: NoAnswer, Sentence: fmt.Sprintf(format, args...), Perhaps: out.Load()}
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.Server+path, bytes.NewReader(body))
 	if err != nil {
@@ -146,20 +172,20 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, sen
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fail(NoAnswer, "%s does not answer: %v", c.Server, reason(err))
+		return nil, lost("%s does not answer: %v", c.Server, reason(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	text, err := io.ReadAll(io.LimitReader(resp.Body, largest+1))
 	if err != nil {
-		return nil, fail(NoAnswer, "the answer of %s broke off: %v", c.Server, reason(err))
+		return nil, lost("the answer of %s broke off: %v", c.Server, reason(err))
 	}
 	if len(text) > largest {
-		return nil, fail(NoAnswer, "the answer of %s is far too large for an answer of the game", c.Server)
+		return nil, lost("the answer of %s is far too large for an answer of the game", c.Server)
 	}
 	// A web server in front of the game answers with a page of its own when the game is away.
 	kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if kind != "application/json" || !json.Valid(text) {
-		return nil, fail(NoAnswer, "%s gave no answer of the game (status %d). It may be starting again, or this is not a server of Delivery", c.Server, resp.StatusCode)
+		return nil, lost("%s gave no answer of the game (status %d). It may be starting again, or this is not a server of Delivery", c.Server, resp.StatusCode)
 	}
 	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
 		return text, nil
@@ -173,7 +199,7 @@ func refused(status int, text []byte, server string) error {
 		Error string `json:"error"`
 	}
 	_ = json.Unmarshal(text, &said)
-	why := NoAnswer
+	why, perhaps := NoAnswer, status >= 500
 	switch {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		why = NotAllowed
@@ -182,9 +208,9 @@ func refused(status int, text []byte, server string) error {
 		why = Wrong
 	}
 	if said.Error == "" {
-		return fail(why, "%s answered with the status %d and no reason", server, status)
+		said.Error = fmt.Sprintf("%s answered with the status %d and no reason", server, status)
 	}
-	return fail(why, "%s", said.Error)
+	return &Error{Why: why, Sentence: said.Error, Perhaps: perhaps}
 }
 
 // reason is what went wrong on the way, without the address: a call already says which server.

@@ -20,18 +20,30 @@ func (o options) last(name string) string {
 // switches are the options that stand alone. After every other one comes its value.
 var switches = []string{"json", "help", "follow", "new", "paused", "open", "debug", "offline", "quiet"}
 
+// filled are the options that mean nothing without a value. An empty one is most often a variable
+// of a script that was not set, and the call would then go to another city than the script means.
+var filled = []string{"city", "server", "python", "with", "company", "seed"}
+
 // split takes a line apart into its options and all other words. Options can stand anywhere. Only
-// what begins with -- is one, so -5 is a value, and after a -- alone everything is.
+// what begins with -- is one, so -5 is a value, and after a -- alone everything is. A line that
+// cannot be read still says whether its answer should be data.
 func split(args []string) ([]string, options, error) {
 	var words []string
 	given := options{}
+	before := args
+	if i := slices.Index(args, "--"); i >= 0 {
+		before = args[:i]
+	}
+	if slices.Contains(before, "--json") {
+		given["json"] = []string{"yes"}
+	}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
 			return append(words, args[i+1:]...), given, nil
 		}
-		if arg == "-h" {
-			arg = "--help"
+		if arg == "-h" && i < 2 && i == len(args)-1 {
+			arg = "--help" // anywhere else it is a value
 		}
 		if !strings.HasPrefix(arg, "--") {
 			words = append(words, arg)
@@ -47,7 +59,12 @@ func split(args []string) ([]string, options, error) {
 			if i++; i == len(args) {
 				return nil, given, badLine("--%s needs a value after it", name)
 			}
-			value = args[i]
+			if value = args[i]; strings.HasPrefix(value, "--") {
+				return nil, given, badLine("--%s needs a value after it, and %s looks like an option. If it is the value, type --%s=%s", name, value, name, value)
+			}
+		}
+		if value == "" && slices.Contains(filled, name) {
+			return nil, given, badLine("--%s has an empty value", name)
 		}
 		given[name] = append(given[name], value)
 	}

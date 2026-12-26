@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const key = "dlv_a-key-that-nobody-may-see"
@@ -57,7 +58,7 @@ func TestAKeyGoesToItsServerAndNowhereElse(t *testing.T) {
 		why(t, err, NoAnswer)
 	}
 
-	for _, server := range []string{"http://delivery.simgit.io", "http://192.0.2.1:8080", "http://localhost.example"} {
+	for _, server := range []string{"http://game.example", "http://192.0.2.1:8080", "http://localhost.example", "http://127.0.0.1.nip.example", "http://127.0.0.1x.example"} {
 		_, err := New(server, key, "test").Get(t.Context(), "/api/key")
 		why(t, err, NotAllowed)
 	}
@@ -75,6 +76,10 @@ func TestWhatIsNoAnswerOfTheGameIsAnError(t *testing.T) {
 		"an answer that breaks off": func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Length", "100")
 			answer(w, 200, `{"tick": 5}`)
+		},
+		"a text that is JSON": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = io.WriteString(w, `{"tick": 5}`)
 		},
 		"nothing":              func(w http.ResponseWriter, _ *http.Request) { answer(w, 200, "") },
 		"a server that breaks": func(w http.ResponseWriter, _ *http.Request) { answer(w, 500, `{"error":"the server has a problem"}`) },
@@ -134,6 +139,9 @@ func TestACommandWhoseAnswerGotLostGoesOutAgainWithTheSameID(t *testing.T) {
 	first := ids[0]
 	_, ids, err = send(9)
 	why(t, err, NoAnswer)
+	if !mayBeDone(err) {
+		t.Error("nothing says that the command may be done all the same")
+	}
 	if len(ids) != 3 || ids[0] == first {
 		t.Errorf("the next command went out %d times, with %q after %q", len(ids), ids, first)
 	}
@@ -145,6 +153,55 @@ func TestACommandWhoseAnswerGotLostGoesOutAgainWithTheSameID(t *testing.T) {
 	why(t, err, NotAllowed)
 	if asked.Load() != 1 {
 		t.Errorf("a refused request went out %d times", asked.Load())
+	}
+}
+
+func mayBeDone(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Perhaps
+}
+
+// TestACommandDoesNotGoOutAgainAfterALongTime: a laptop slept between two tries, and by then the
+// game has forgotten the sender's id.
+func TestACommandDoesNotGoOutAgainAfterALongTime(t *testing.T) {
+	for asleep, want := range map[time.Duration]int32{0: 3, again / 3: 3, again + time.Second: 1, 3 * time.Hour: 1, -time.Hour: 1} {
+		var asked atomic.Int32
+		c := serve(t, func(http.ResponseWriter, *http.Request) { asked.Add(1); panic(http.ErrAbortHandler) })
+		now := time.Now()
+		c.now = func() time.Time { defer func() { now = now.Add(asleep) }(); return now }
+		_, err := c.Send(t.Context(), "/api/x", 1)
+		why(t, err, NoAnswer)
+		if asked.Load() != want || !mayBeDone(err) {
+			t.Errorf("after %v it went out %d times and not %d, %v", asleep, asked.Load(), want, err)
+		}
+	}
+}
+
+func TestTheClockGoesOnWhileALaptopSleeps(t *testing.T) {
+	if now := New("http://game.example", "", "test").now().String(); strings.Contains(now, "m=") {
+		t.Errorf("%s holds the clock that stands still", now)
+	}
+}
+
+func TestWhatCannotBeDoneIsNotCalledPerhaps(t *testing.T) {
+	for status, want := range map[int]bool{400: false, 403: false, 429: false, 500: true, 503: true} {
+		_, err := serve(t, func(w http.ResponseWriter, _ *http.Request) { answer(w, status, `{"error":"no"}`) }).Send(t.Context(), "/api/x", 1)
+		if err == nil || mayBeDone(err) != want {
+			t.Errorf("%d: %v, may be done: %t", status, err, mayBeDone(err))
+		}
+	}
+	c := New("http://127.0.0.1:1", key, "test")
+	c.Pause = 0
+	if _, err := c.Send(t.Context(), "/api/x", 1); err == nil || mayBeDone(err) {
+		t.Errorf("nobody was there: %v, may be done: %t", err, mayBeDone(err))
+	}
+	// The first try was read, and then the server went away.
+	var s *httptest.Server
+	s = httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { _ = s.Listener.Close(); panic(http.ErrAbortHandler) }))
+	c = New(s.URL, key, "test")
+	c.Pause = 0
+	if _, err := c.Send(t.Context(), "/api/x", 1); err == nil || !mayBeDone(err) {
+		t.Errorf("the first try may be done: %v", err)
 	}
 }
 

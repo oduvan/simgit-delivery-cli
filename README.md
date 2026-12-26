@@ -37,17 +37,22 @@ Look at it: http://127.0.0.1:53211/cities/1
   `delivery runner list` shows the runners on your machine, and `delivery runner clean` removes all
   but the newest.
 - Your programs get the environment of your terminal, but never your access key.
+- When the run ends, it ends your programs. What a program of yours started itself is yours to end.
 
 ## For your own programs
 
 - `--json` prints the answer as data, one line of JSON. An error is `{"error": "…"}`.
+  `delivery help --json` lists every call as data.
 - A call ends with a number: **0** it worked, **1** the CLI broke, **2** the line cannot be read, or
   names something that is not there, **3** the game refused it, **4** you are not allowed to do it,
   **5** the server could not be reached or could not answer. A local run also has **6**, a program
   ended by itself, and **7**, the run could not have its starting point. **130** means that you
   pressed Ctrl-C. "I could not find out" never looks like "it worked".
+- When the answer to a command got lost, the CLI asks again, and the game does the command once. When
+  no answer comes at all, it ends with 5 and says that the command may have been done. Look before
+  you send it again.
 - `DELIVERY_KEY`, `DELIVERY_CITY` and `DELIVERY_SERVER` in the environment take the place of
-  `delivery login`, `delivery use` and `--server`.
+  `delivery login`, `delivery use` and `--server`, and go before what you chose with them.
 
 ## Your access key
 

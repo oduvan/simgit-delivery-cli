@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/oduvan/simgit-delivery-cli/internal/deliveryapi"
+	"github.com/oduvan/simgit-delivery-cli/internal/output"
 	"github.com/oduvan/simgit-delivery-cli/internal/show"
 	"github.com/oduvan/simgit-delivery-cli/internal/words"
 )
@@ -84,10 +85,12 @@ var (
 	leaving  = 2 * time.Second  // how long a program may take to end by itself, and then after Ctrl-C
 	closing  = 10 * time.Second // the same for the runner
 	settling = time.Second      // how long the last word of a program that ended may take
+	opening  = time.Second      // how long the browser may take before the run goes on without it
 )
 
 type run struct {
 	Config
+	out     *output.Checked // what the run itself writes. Out is the terminal of the first program
 	summary Summary
 	ready   deliveryapi.RunnerMessage
 	wide    int // of the longest name of a program
@@ -107,7 +110,7 @@ type message struct {
 
 // Run runs the city until it reaches its last tick, ctx ends, or a program does.
 func Run(ctx context.Context, cfg Config) (Summary, error) {
-	r := &run{Config: cfg, summary: Summary{Type: "summary", From: cfg.From}}
+	r := &run{Config: cfg, out: output.Check(cfg.Out), summary: Summary{Type: "summary", From: cfg.From}}
 	for _, p := range cfg.Programs {
 		r.Start.Programs = append(r.Start.Programs, deliveryapi.RunnerProgram{Name: p.Name, CompanyName: p.Company})
 		r.summary.Programs = append(r.summary.Programs, Count{Name: p.Name, Company: p.Company})
@@ -136,7 +139,7 @@ func Run(ctx context.Context, cfg Config) (Summary, error) {
 		return r.summary, err
 	}
 	r.count()
-	return r.summary, nil
+	return r.summary, r.out.Err()
 }
 
 // ---------------------------------------------------------------- the runner
@@ -156,9 +159,9 @@ func (r *run) startCity() (*city, error) {
 		return nil, err
 	}
 	cmd := exec.Command(r.Runner)
-	cmd.Env = without(r.Env, "DELIVERY_KEY")
+	cmd.Env = Without(r.Env, "DELIVERY_KEY")
 	cmd.Stderr = r.Err
-	apart(cmd) // Ctrl-C reaches every program of the terminal. The runner is ended after them
+	Apart(cmd) // Ctrl-C reaches every program of the terminal. The runner is ended after them
 	input, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -258,10 +261,18 @@ func (r *run) greet() {
 	}
 	r.say("%s", "Local run · "+r.where())
 	r.say("Look at it: %s", *r.ready.Address)
-	if r.Open != nil {
-		if err := r.Open(*r.ready.Address); err != nil {
-			_, _ = fmt.Fprintf(r.Err, "delivery: the browser does not open: %v\n", err)
+	if r.Open == nil {
+		return
+	}
+	// On some systems the opener stays until the browser is closed.
+	opened := make(chan error, 1)
+	go func() { opened <- r.Open(*r.ready.Address) }()
+	select {
+	case err := <-opened:
+		if err != nil {
+			_, _ = fmt.Fprintf(r.Err, "delivery: the browser does not open: %s\n", show.Clean(err.Error()))
 		}
+	case <-time.After(opening):
 	}
 }
 
@@ -298,7 +309,7 @@ func (r *run) startPrograms(ended chan<- ending) ([]*program, error) {
 				cmd.Stdout = r.Err
 			}
 		} else {
-			out, err := &lines{to: r.Out, front: r.front(i)}, &lines{to: r.Err, front: r.front(i)}
+			out, err := &lines{to: r.out, front: r.front(i)}, &lines{to: r.Err, front: r.front(i)}
 			if r.JSON {
 				out.to = r.Err
 			}
@@ -323,7 +334,7 @@ func (r *run) startPrograms(ended chan<- ending) ([]*program, error) {
 // programEnv is the environment of a program: that of the terminal, with the way to the game and
 // its library. The access key stays with the CLI.
 func (r *run) programEnv(socket string) []string {
-	env := without(r.Env, "DELIVERY_KEY")
+	env := Without(r.Env, "DELIVERY_KEY")
 	env = append(env, "DELIVERY_SOCKET="+socket)
 	if r.ready.Python != nil {
 		path := *r.ready.Python
@@ -344,7 +355,7 @@ func (r *run) programEnv(socket string) []string {
 
 // explain says how the player starts the first program, in an editor or a debugger of any kind.
 func (r *run) explain(p Program, env []string) {
-	to := r.Out
+	var to io.Writer = r.out
 	if r.JSON {
 		to = r.Err
 	}
@@ -357,7 +368,9 @@ func (r *run) explain(p Program, env []string) {
   the module    %s -m delivery %s
   DELIVERY_SOCKET=%s
   PYTHONPATH=%s
-`, p.Name, folder, r.Python, filepath.Base(p.File), value(env, "DELIVERY_SOCKET"), value(env, "PYTHONPATH"))
+  PYTHONHASHSEED=%s
+  PYTHONSAFEPATH=%s
+`, p.Name, folder, r.Python, filepath.Base(p.File), value(env, "DELIVERY_SOCKET"), value(env, "PYTHONPATH"), value(env, "PYTHONHASHSEED"), value(env, "PYTHONSAFEPATH"))
 }
 
 // end ends every program: they end by themselves when the runner is gone. One that waits in a
@@ -461,6 +474,9 @@ func (r *run) follow(ctx context.Context, c *city, programs []*program, ended <-
 			r.crashed(r.index(&who), "left the game and did not end")
 		case <-ctx.Done():
 		}
+		if err := r.out.Err(); err != nil {
+			return err // a full disk: what the run was for is lost, so it does not go on
+		}
 		if ctx.Err() != nil { // Ctrl-C reaches the programs too, and one may have ended first
 			r.summary.Ended, r.summary.Why = Stopped, "you stopped it"
 		}
@@ -531,7 +547,7 @@ func (r *run) tell(m message, text string) {
 	if r.JSON || r.Quiet && m.Type != "program" {
 		return
 	}
-	_, _ = fmt.Fprintf(r.Out, "tick %-6d%s%s\n", r.summary.Tick, r.front(r.index(m.Company)), text)
+	_, _ = fmt.Fprintf(r.out, "tick %-6d%s%s\n", r.summary.Tick, r.front(r.index(m.Company)), text)
 }
 
 // front is the name of a program in front of what it does, when there are several.
@@ -544,11 +560,11 @@ func (r *run) front(i int) string {
 
 func (r *run) say(format string, args ...any) {
 	if !r.JSON {
-		_, _ = fmt.Fprintf(r.Out, format+"\n", args...)
+		_, _ = fmt.Fprintf(r.out, format+"\n", args...)
 	}
 }
 
-func (r *run) raw(line []byte) { _, _ = fmt.Fprintf(r.Out, "%s\n", line) }
+func (r *run) raw(line []byte) { _, _ = fmt.Fprintf(r.out, "%s\n", line) }
 
 func deref(s *string) string {
 	if s == nil {

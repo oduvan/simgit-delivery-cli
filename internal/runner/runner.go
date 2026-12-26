@@ -46,7 +46,20 @@ func Folder() (string, error) {
 	return filepath.Join(dir, "delivery", "runners"), nil
 }
 
-const part = ".part-" // how the name of a download begins until it is checked
+const (
+	part = ".part-" // how the name of a download begins until it is checked
+	// loading is a little longer than a download may take. What is older than that is nobody's.
+	loading = 20 * time.Minute
+)
+
+// sumFile holds the SHA-256 the server said, next to the runner.
+func sumFile(path string) string { return path + ".sha256" }
+
+// Good says whether the file is still what was downloaded. Without the server, nobody else can say.
+func (r Runner) Good() bool {
+	want, err := os.ReadFile(sumFile(r.Path))
+	return err == nil && string(want) == sum(r.Path)
+}
 
 var (
 	goodCommit = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
@@ -93,7 +106,7 @@ func (s Store) List() ([]Runner, error) {
 // Clean removes every runner but the one that was used last, and what broken downloads left. It
 // returns the removed ones.
 func (s Store) Clean() ([]Runner, error) {
-	s.sweep(0)
+	s.sweep()
 	all, err := s.List()
 	if err != nil || len(all) == 0 {
 		return nil, err
@@ -102,15 +115,16 @@ func (s Store) Clean() ([]Runner, error) {
 		if err := os.Remove(r.Path); err != nil {
 			return all[1 : 1+i], err
 		}
+		_ = os.Remove(sumFile(r.Path))
 	}
 	return all[1:], nil
 }
 
 // sweep removes downloads that never ended. A younger one may belong to another call.
-func (s Store) sweep(older time.Duration) {
+func (s Store) sweep() {
 	entries, _ := os.ReadDir(s.Dir)
 	for _, e := range entries {
-		if info, err := e.Info(); err == nil && strings.HasPrefix(e.Name(), part) && time.Since(info.ModTime()) >= older {
+		if info, err := e.Info(); err == nil && strings.HasPrefix(e.Name(), part) && time.Since(info.ModTime()) >= loading {
 			_ = os.Remove(filepath.Join(s.Dir, e.Name()))
 		}
 	}
@@ -132,13 +146,19 @@ func (s Store) Get(ctx context.Context, c *client.Client, tell func(string)) (Ru
 		return Runner{}, fmt.Errorf("%s has no runner for this kind of machine, %s on %s", c.Server, runtime.GOOS, runtime.GOARCH)
 	}
 	file := all.Files[i]
-	if !goodCommit.MatchString(all.Commit) || file.Size <= 0 || file.Size > 1<<30 {
+	if !goodCommit.MatchString(all.Commit) || len(file.Sha256) != 2*sha256.Size || file.Size <= 0 || file.Size > 1<<30 {
 		return Runner{}, fmt.Errorf("%s describes its runner in a way that cannot be right", c.Server)
 	}
 	r := Runner{filepath.Join(s.Dir, name(all.Rules, all.Commit)), all.Rules, all.Commit, file.Size, time.Now()}
-	if sum(r.Path) != strings.ToLower(file.Sha256) {
+	want := strings.ToLower(file.Sha256)
+	if sum(r.Path) != want {
 		tell(fmt.Sprintf("Downloading the runner, %.1f MB: rules version %d.", float64(file.Size)/1e6, all.Rules))
 		if err := s.download(ctx, c, file, r.Path); err != nil {
+			return Runner{}, err
+		}
+	}
+	if kept, _ := os.ReadFile(sumFile(r.Path)); string(kept) != want {
+		if err := os.WriteFile(sumFile(r.Path), []byte(want), 0o600); err != nil {
 			return Runner{}, err
 		}
 	}
@@ -154,7 +174,7 @@ func (s Store) download(ctx context.Context, c *client.Client, file deliveryapi.
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return err
 	}
-	s.sweep(24 * time.Hour)
+	s.sweep()
 	f, err := os.CreateTemp(s.Dir, part+"*")
 	if err != nil {
 		return err

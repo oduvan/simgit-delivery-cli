@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/oduvan/simgit-delivery-cli/internal/calls"
+	"github.com/oduvan/simgit-delivery-cli/internal/deliveryapi"
 	"github.com/oduvan/simgit-delivery-cli/internal/localrun/fakes"
 )
 
@@ -25,6 +26,26 @@ const goodKey = "dlv_the-key-of-ana"
 type asked struct {
 	method, path, key string
 	body              map[string]any
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func data(v any) string {
+	text, _ := json.Marshal(v)
+	return string(text)
+}
+
+var (
+	standing = deliveryapi.MyCar{ID: "1", Place: ptr("14"), Fuel: 90, Tank: 100, Driver: ptr("1")}
+	driving  = deliveryapi.MyCar{ID: "2", Road: ptr("5"), Fuel: 1000, Tank: 2000, Route: []string{"8", "9"}}
+)
+
+func mine(cash int64, cars ...deliveryapi.MyCar) deliveryapi.Me {
+	return deliveryapi.Me{Company: "1", Cash: cash, Cars: cars}
+}
+
+func changed(newest int64, ticks ...deliveryapi.TickChange) string {
+	return data(deliveryapi.Changes{Ticks: ticks, Newest: newest})
 }
 
 // game is a made-up server. It holds no rule of the game: it gives the answers the test wrote.
@@ -37,15 +58,16 @@ type game struct {
 
 func newGame(t *testing.T) *game {
 	g := &game{answers: map[string]string{
-		"GET /api/key":                   `{"login":"ana-k","name":"terminal"}`,
-		"GET /api/cities":                `[{"city":"3","name":"My test town!","company":"1","company_name":"Red Line","solo":true,"tick":3402,"day":57,"asleep":false},{"city":"7","name":"Twin","company":"4","company_name":"A","solo":true,"tick":1,"day":1,"asleep":true},{"city":"8","name":"twin","company":"5","company_name":"B","solo":true,"tick":2,"day":1,"asleep":false}]`,
-		"GET /api/cities/3":              `{"name":"My test town!","city":{"tick":3402,"day":57},"companies":[{"id":"1","name":"Red Line","colour":"#d64545"},{"id":"2","name":"Blue","colour":"#0000ff"}]}`,
-		"GET /api/cities/3/data/me":      `{"company":"1","cash":12480,"cars":[{"id":"1","place":"14","fuel":90,"tank":100,"driver":"1","route":[]},{"id":"2","road":"5","fuel":1000,"tank":2000,"route":["8","9"]}]}`,
+		"GET /api/key":    `{"login":"ana-k","name":"terminal"}`,
+		"GET /api/cities": `[{"city":"3","name":"My test town!","company":"1","company_name":"Red Line","solo":true,"tick":3402,"day":57,"asleep":false},{"city":"7","name":"Twin","company":"4","company_name":"A","solo":true,"tick":1,"day":1,"asleep":true},{"city":"8","name":"twin","company":"5","company_name":"B","solo":true,"tick":2,"day":1,"asleep":false}]`,
+		"GET /api/cities/3": data(deliveryapi.Picture{Name: "My test town!", City: deliveryapi.City{Tick: 3402, Day: 57}, Companies: []deliveryapi.Company{
+			{ID: "1", Name: "Red Line", Colour: "#d64545"}, {ID: "2", Name: "Blue", Colour: "#0000ff"}}}),
+		"GET /api/cities/3/data/me":      data(mine(12480, standing, driving)),
 		"GET /api/cities/3/data/memory":  `[{"name":"plan","value":"go\u001b[31m","written_by":"cli","tick":5}]`,
 		"GET /api/cities/3/data/newest":  `{"nobody_knows":[{"this":1}]}`,
-		"GET /api/cities/3/data/city":    `{"tick":3402,"day":57}`,
+		"GET /api/cities/3/data/city":    data(deliveryapi.City{Tick: 3402, Day: 57}),
 		"POST /api/cities/3/commands":    `{"accepted":true,"command_id":"9"}`,
-		"GET /api/cities/3/changes":      `{"ticks":[{"tick":3401,"events":[{"name":"idle","car":"2","why":"arrived"},{"name":"from_the_future","car":"1"}]},{"tick":3402,"events":[]}],"newest":3402}`,
+		"GET /api/cities/3/changes":      changed(3402, deliveryapi.TickChange{Tick: 3401, Events: []deliveryapi.Event{{Name: "idle", Car: ptr("2"), Why: ptr("arrived")}, {Name: "from_the_future", Car: ptr("1")}}}, deliveryapi.TickChange{Tick: 3402}),
 		"GET /api/cities/3/data/unknown": `404 {"error":"there is no readable data with this name"}`,
 	}}
 	g.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -65,7 +87,10 @@ func newGame(t *testing.T) *game {
 		case a.key == "" && r.URL.Path != "/api/cities/3":
 			status, answer = 401, `{"error":"sign in, or send an access key"}`
 		case !ok && r.Method == "POST":
-			answer = "{}"
+			answer = data(calls.Operations[slices.IndexFunc(calls.Operations, func(c calls.Call) bool { return strings.HasSuffix(r.URL.Path, "/"+c.Name) })].Answer)
+			if strings.HasSuffix(r.URL.Path, "/can") {
+				answer = `{"accepted":true}`
+			}
 		case !ok:
 			status, answer = 404, `{"error":"there is no such city"}`
 		default:
@@ -100,7 +125,9 @@ type player struct {
 	dir string
 	ctx context.Context
 
-	opened []string // the pages the browser got
+	opened   []string  // the pages the browser got
+	to       io.Writer // where the answers go in place of the terminal
+	terminal func() func()
 }
 
 func newPlayer(t *testing.T, g *game) *player {
@@ -112,8 +139,11 @@ func newPlayer(t *testing.T, g *game) *player {
 func (p *player) types(args ...string) (out, complaint string, number int) {
 	p.t.Helper()
 	var o, e fakes.Screen
-	a := App{In: strings.NewReader(p.in), Out: &o, Err: &e, Env: func(n string) string { return p.env[n] }, Settings: filepath.Join(p.dir, "settings.json"), Version: "test",
+	a := App{In: strings.NewReader(p.in), Out: &o, Err: &e, Terminal: p.terminal, Env: func(n string) string { return p.env[n] }, Settings: filepath.Join(p.dir, "settings.json"), Version: "test",
 		Runners: filepath.Join(p.dir, "runners"), Environ: os.Environ(), Browser: func(address string) error { p.opened = append(p.opened, address); return nil }}
+	if p.to != nil {
+		a.Out = p.to
+	}
 	number = a.Run(p.ctx, args)
 	if strings.Contains(o.String()+e.String(), "dlv_") {
 		p.t.Errorf("%q shows a key:\n%s%s", args, o.String(), e.String())
@@ -450,7 +480,7 @@ func TestFollowingGoesOnFromTheNewestTickUntilItIsStopped(t *testing.T) {
 	next := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/cities/3/data/city" {
-			_, _ = io.WriteString(w, `{"tick":3402}`)
+			_, _ = io.WriteString(w, data(deliveryapi.City{Tick: 3402}))
 			return
 		}
 		if got := r.URL.Query().Get("since"); got != fmt.Sprint(n) {
@@ -460,7 +490,7 @@ func TestFollowingGoesOnFromTheNewestTickUntilItIsStopped(t *testing.T) {
 			stop()
 		}
 		n++
-		_, _ = fmt.Fprintf(w, `{"ticks":[{"tick":%d,"events":[{"name":"idle","car":"1","why":"arrived"}]}],"newest":%d}`, n, n)
+		_, _ = io.WriteString(w, changed(int64(n), deliveryapi.TickChange{Tick: int64(n), Events: []deliveryapi.Event{{Name: "idle", Car: ptr("1"), Why: ptr("arrived")}}}))
 	}
 	g.Config.Handler = http.HandlerFunc(next)
 	out, complaint, number := p.types("changes", "--follow")

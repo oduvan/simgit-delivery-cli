@@ -73,7 +73,8 @@ func (c *call) run() error {
 	if !c.options.has("new") {
 		return noStart("say where the run starts. This version knows a new city: %s", own["run"].usage)
 	}
-	cfg := localrun.Config{From: "a new city", In: c.In, Out: c.Out, Err: c.Err, Env: c.Environ,
+	// The programs get the terminal itself, and not what the CLI writes to. The key stays here.
+	cfg := localrun.Config{From: "a new city", In: c.In, Out: c.App.Out, Err: c.Err, Env: localrun.Without(c.Environ, "DELIVERY_KEY"),
 		JSON: c.json(), Quiet: c.options.has("quiet"), Debug: c.options.has("debug")}
 	var err error
 	if cfg.Programs, err = programs(append([]string{c.words[0]}, c.options["with"]...), c.options["company"]); err != nil {
@@ -82,7 +83,7 @@ func (c *call) run() error {
 	if cfg.Start, err = c.start(len(cfg.Programs)); err != nil {
 		return err
 	}
-	if cfg.Python, err = python(c.ctx, c.options.last("python")); err != nil {
+	if cfg.Python, err = python(c.ctx, c.options.last("python"), cfg.Env); err != nil {
 		return err
 	}
 	r, err := c.theRunner()
@@ -94,6 +95,11 @@ func (c *call) run() error {
 		cfg.Open = c.Browser
 	}
 
+	if c.Terminal != nil {
+		// A program that is ended while its debugger waits leaves the terminal as the debugger set
+		// it, and then nothing shows that is typed.
+		defer c.Terminal()()
+	}
 	summary, err := localrun.Run(c.ctx, cfg)
 	var bad localrun.BadStart
 	if errors.As(err, &bad) {
@@ -216,7 +222,7 @@ func (c *call) start(programs int) (deliveryapi.RunnerStart, error) {
 }
 
 // python finds the Python that runs the programs, and asks for its version.
-func python(ctx context.Context, named string) (string, error) {
+func python(ctx context.Context, named string, env []string) (string, error) {
 	name := named
 	if name == "" {
 		name = "python3"
@@ -233,7 +239,13 @@ func python(ctx context.Context, named string) (string, error) {
 	}
 	ctx, stop := context.WithTimeout(ctx, 20*time.Second)
 	defer stop()
-	out, err := exec.CommandContext(ctx, path, "-c", "import sys; print(*sys.version_info[:2])").Output()
+	ask := exec.CommandContext(ctx, path, "-c", "import sys; print(*sys.version_info[:2])")
+	ask.Env = env
+	ask.WaitDelay = time.Second // what it started itself may hold its output open for ever
+	out, err := ask.Output()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil // it answered, and only a child of its own is still there
+	}
 	var major, minor int
 	if _, wrong := fmt.Sscan(string(out), &major, &minor); err != nil || wrong != nil {
 		return "", &ended{Broke, fmt.Sprintf("%s does not say its version, so it does not look like Python. Name another one with --python", path)}
@@ -255,14 +267,17 @@ func (c *call) theRunner() (runner.Runner, error) {
 		if len(all) == 0 {
 			return runner.Runner{}, noStart("there is no runner on this machine yet. The first run needs the server")
 		}
-		_, _ = fmt.Fprintf(c.Err, "Using the runner that was used last, on %s: rules version %d. The game may have a newer one.\n", all[0].Used.Format(time.DateOnly), all[0].Rules)
+		if !all[0].Good() {
+			return runner.Runner{}, noStart("the runner on this machine is not any more as it was downloaded. A run without --offline downloads it again")
+		}
+		c.note("Using the runner that was used last, on %s: rules version %d. The game may have a newer one.", all[0].Used.Format(time.DateOnly), all[0].Rules)
 		return all[0], nil
 	}
 	cl, err := c.client()
 	if err != nil {
 		return runner.Runner{}, err
 	}
-	r, err := store.Get(c.ctx, cl, func(text string) { _, _ = fmt.Fprintln(c.Err, text) })
+	r, err := store.Get(c.ctx, cl, func(text string) { c.note("%s", text) })
 	if err != nil && c.ctx.Err() == nil {
 		return r, noStart("the runner could not be had: %v. With --offline a run uses the one that is on this machine", err)
 	}

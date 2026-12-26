@@ -3,6 +3,8 @@
 // Package calls is the table of what the player API offers to somebody at a terminal.
 package calls
 
+import "github.com/oduvan/simgit-delivery-cli/internal/deliveryapi"
+
 // Param is a value that is typed.
 type Param struct {
 	Name     string
@@ -21,6 +23,7 @@ type Call struct {
 	Thing  string   // what it is sent to, such as car: the id is typed after the first word. Or nothing.
 	Params []Param  // in the order they are typed
 	Text   string
+	Answer any // an empty value in the form of its answer: struct{}{} when it is only "done", nil when it may be anything
 }
 
 // Datum is a piece of readable data.
@@ -28,6 +31,7 @@ type Datum struct {
 	Name    string
 	Private bool // only the player's own company
 	Text    string
+	Answer  any // an empty value in its form, or nil when it may be anything
 }
 
 // Event is something that happened.
@@ -38,47 +42,47 @@ type Event struct {
 
 // Commands are all commands: they change the city.
 var Commands = []Call{
-	{Name: "car.go_to", Words: []string{"car", "go-to"}, Thing: "car", Text: "Drive to a place by the shortest route.", Params: []Param{
+	{Name: "car.go_to", Words: []string{"car", "go-to"}, Thing: "car", Text: "Drive to a place by the shortest route.", Answer: deliveryapi.CommandAnswer{}, Params: []Param{
 		{Name: "place", Kind: "id", Text: "Where to drive.", Of: "place"},
 	}},
-	{Name: "car.halt", Words: []string{"car", "halt"}, Thing: "car", Text: "Stop driving: the car drives on to the next place on its way and stands there."},
-	{Name: "car.refuel", Words: []string{"car", "refuel"}, Thing: "car", Text: "At a fuel station: add the given amount of fuel. With no amount, fill the tank.", Params: []Param{
+	{Name: "car.halt", Words: []string{"car", "halt"}, Thing: "car", Text: "Stop driving: the car drives on to the next place on its way and stands there.", Answer: deliveryapi.CommandAnswer{}},
+	{Name: "car.refuel", Words: []string{"car", "refuel"}, Thing: "car", Text: "At a fuel station: add the given amount of fuel. With no amount, fill the tank.", Answer: deliveryapi.CommandAnswer{}, Params: []Param{
 		{Name: "amount", Kind: "int", Text: "How much fuel to add. Left out, the tank is filled.", Optional: true},
 	}},
 }
 
 // Operations are all other calls, but those that only uploaded code can use.
 var Operations = []Call{
-	{Name: "city.route_length", Words: []string{"city", "route-length"}, Thing: "", Text: "The length of the shortest route between two places, or -1 when no road leads there. The server answers it, with the game's own route finding.", Params: []Param{
+	{Name: "city.route_length", Words: []string{"city", "route-length"}, Thing: "", Text: "The length of the shortest route between two places, or -1 when no road leads there. The server answers it, with the game's own route finding.", Answer: int64(0), Params: []Param{
 		{Name: "a", Kind: "id", Text: "Where the route starts.", Of: "place"},
 		{Name: "b", Kind: "id", Text: "Where the route ends.", Of: "place"},
 	}},
-	{Name: "can", Words: []string{"can"}, Thing: "", Text: "Ask what a command would do if it were sent now, without sending it. Nothing changes.", Params: []Param{
+	{Name: "can", Words: []string{"can"}, Thing: "", Text: "Ask what a command would do if it were sent now, without sending it. Nothing changes.", Answer: deliveryapi.CanAnswer{}, Params: []Param{
 		{Name: "command", Kind: "command", Text: "The command to ask about."},
 	}},
-	{Name: "memory_read", Words: []string{"memory", "get"}, Thing: "", Text: "Read one value of the company's memory.", Params: []Param{
+	{Name: "memory_read", Words: []string{"memory", "get"}, Thing: "", Text: "Read one value of the company's memory.", Answer: deliveryapi.MemoryValue{}, Params: []Param{
 		{Name: "name", Kind: "text", Text: "The name of the value, up to 100 characters."},
 	}},
-	{Name: "memory_write", Words: []string{"memory", "set"}, Thing: "", Text: "Write one value of the company's memory. A value written before under the same name is replaced.", Params: []Param{
+	{Name: "memory_write", Words: []string{"memory", "set"}, Thing: "", Text: "Write one value of the company's memory. A value written before under the same name is replaced.", Answer: struct{}{}, Params: []Param{
 		{Name: "name", Kind: "text", Text: "The name of the value, up to 100 characters."},
 		{Name: "value", Kind: "text", Text: "The value, up to 10 000 bytes of text."},
 	}},
-	{Name: "memory_remove", Words: []string{"memory", "del"}, Thing: "", Text: "Remove one value of the company's memory. Removing a value that is not there is not an error.", Params: []Param{
+	{Name: "memory_remove", Words: []string{"memory", "del"}, Thing: "", Text: "Remove one value of the company's memory. Removing a value that is not there is not an error.", Answer: struct{}{}, Params: []Param{
 		{Name: "name", Kind: "text", Text: "The name of the value."},
 	}},
-	{Name: "changes", Words: []string{"changes"}, Thing: "", Text: "Get the events and the changed data since a tick. When nothing is newer, the server waits up to 20 seconds for the next tick. At most 100 ticks come in one answer.", Params: []Param{
+	{Name: "changes", Words: []string{"changes"}, Thing: "", Text: "Get the events and the changed data since a tick. When nothing is newer, the server waits up to 20 seconds for the next tick. At most 100 ticks come in one answer.", Answer: deliveryapi.Changes{}, Params: []Param{
 		{Name: "since", Kind: "int", Text: "The last tick the caller has seen."},
 	}},
-	{Name: "cities", Words: []string{"cities"}, Thing: "", Text: "The player's cities."},
+	{Name: "cities", Words: []string{"cities"}, Thing: "", Text: "The player's cities.", Answer: []deliveryapi.CityEntry(nil)},
 }
 
 // Data is everything that can be read.
 var Data = []Datum{
-	{Name: "city", Private: false, Text: "The tick, the day and the ticks in a day."},
-	{Name: "me.cars", Private: true, Text: "Each of the company's cars, in full."},
-	{Name: "city.map", Private: false, Text: "The map: nodes, roads, districts, items, businesses and the start place."},
-	{Name: "me", Private: true, Text: "The company's own data: cash, cars and drivers."},
-	{Name: "memory", Private: true, Text: "The company's memory: each value, with who wrote it last and at which tick."},
+	{Name: "city", Private: false, Text: "The tick, the day and the ticks in a day.", Answer: deliveryapi.City{}},
+	{Name: "me.cars", Private: true, Text: "Each of the company's cars, in full.", Answer: []deliveryapi.MyCar(nil)},
+	{Name: "city.map", Private: false, Text: "The map: nodes, roads, districts, items, businesses and the start place.", Answer: deliveryapi.Map{}},
+	{Name: "me", Private: true, Text: "The company's own data: cash, cars and drivers.", Answer: deliveryapi.Me{}},
+	{Name: "memory", Private: true, Text: "The company's memory: each value, with who wrote it last and at which tick.", Answer: []deliveryapi.MemoryValue(nil)},
 }
 
 // Settings are what a new city can be set up with, for a local run.

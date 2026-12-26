@@ -128,7 +128,7 @@ func TestARunnerIsDownloadedOnce(t *testing.T) {
 
 	// The same rules in another commit are another runner.
 	h.set(14, "def456", "the next runner")
-	if next, _, err := get(t, s, h); err != nil || next.Path == r.Path || len(files(t, s)) != 2 {
+	if next, _, err := get(t, s, h); err != nil || next.Path == r.Path || len(files(t, s)) != 4 { // each with its sum
 		t.Errorf("the next one: %+v, %v", next, err)
 	}
 }
@@ -146,9 +146,11 @@ func TestWhatIsKept(t *testing.T) {
 	if _, _, err := get(t, s, h); err != nil {
 		t.Fatal(err)
 	}
-	for _, other := range []string{"notes.txt", "runner-14-x-plan9-mips", part + "123"} {
+	for _, other := range []string{"notes.txt", "runner-14-x-plan9-mips", part + "old", part + "young"} {
 		_ = os.WriteFile(filepath.Join(s.Dir, other), nil, 0o600)
 	}
+	past := time.Now().Add(-loading)
+	_ = os.Chtimes(filepath.Join(s.Dir, part+"old"), past, past)
 	_ = os.Mkdir(filepath.Join(s.Dir, name(3, "folder")), 0o700)
 	order := func(all []Runner, err error) string {
 		if err != nil {
@@ -169,8 +171,14 @@ func TestWhatIsKept(t *testing.T) {
 	if got := order(s.List()); got != "one" {
 		t.Errorf("after cleaning: %s", got)
 	}
-	if got := len(files(t, s)); got != 4 { // the runner, and what is no runner of this machine
-		t.Errorf("cleaning left %q", files(t, s))
+	// The runner with its sum, a download that may still go on, and what is no runner of this machine.
+	young := filepath.Join(s.Dir, part+"young")
+	if _, err := os.Stat(young); err != nil {
+		t.Errorf("cleaning broke a download of another call: %v", err)
+	}
+	_ = os.Remove(young)
+	if got := files(t, s); len(got) != 5 {
+		t.Errorf("cleaning left %q", got)
 	}
 	none := Store{filepath.Join(s.Dir, "nothing")}
 	if a, b := order(none.List()), order(none.Clean()); a+b != "" {
@@ -198,6 +206,7 @@ func TestADownloadThatGoesWrong(t *testing.T) {
 		"not its own":                   func(h *house) { h.list.Files[1].Address = "https://elsewhere.example/runner" },
 		"no runner for this kind":       func(h *house) { h.list.Files = h.list.Files[:1] },
 		"in a way that cannot be right": func(h *house) { h.list.Commit = "../../../etc/passwd" },
+		"describes its runner in a way": func(h *house) { h.list.Files[1].Sha256 = "" },
 	} {
 		h, s := newHouse(t), Store{t.TempDir()}
 		change(h)
@@ -243,8 +252,35 @@ func TestTwoCallsAtOnce(t *testing.T) {
 		}()
 	}
 	all.Wait()
-	if left := files(t, s); len(left) != 1 {
+	if left := files(t, s); len(left) != 2 {
 		t.Errorf("the folder holds %q", left)
+	}
+}
+
+// TestARunnerThatIsNotAsItWasDownloaded: without the server, only the sum next to it can tell.
+func TestARunnerThatIsNotAsItWasDownloaded(t *testing.T) {
+	h, s := newHouse(t), Store{t.TempDir()}
+	r, _, err := get(t, s, h)
+	if err != nil || !r.Good() {
+		t.Fatalf("a fresh one: %t, %v", r.Good(), err)
+	}
+	_ = os.WriteFile(r.Path, []byte("the runne"), 0o700)
+	if r.Good() {
+		t.Error("half a file is good")
+	}
+	if r, _, err = get(t, s, h); err != nil || !r.Good() {
+		t.Errorf("after it was downloaded again: %t, %v", r.Good(), err)
+	}
+	_ = os.Remove(sumFile(r.Path))
+	if r.Good() {
+		t.Error("one without a sum is good")
+	}
+	if r, _, err = get(t, s, h); err != nil || !r.Good() || h.given != 2 {
+		t.Errorf("a missing sum is not written again: %t, %v, after %d downloads", r.Good(), err, h.given)
+	}
+	_, _ = os.Remove(r.Path), os.Remove(sumFile(r.Path))
+	if r.Good() {
+		t.Error("no file at all is good")
 	}
 }
 

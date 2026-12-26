@@ -15,6 +15,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/oduvan/simgit-delivery-cli/internal/cli"
+	"github.com/oduvan/simgit-delivery-cli/internal/localrun"
 )
 
 // version is set when a release is built.
@@ -23,7 +24,11 @@ var version string
 func main() { os.Exit(run()) }
 
 func run() int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ends := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) { // under nohup a call goes on when its terminal is closed
+		ends = append(ends, syscall.SIGHUP)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), ends...)
 	defer stop()
 	app := &cli.App{In: os.Stdin, Out: os.Stdout, Err: os.Stderr, Env: os.Getenv, Version: named(), Environ: os.Environ(), Browser: browser}
 	if err := app.Paths(); err != nil {
@@ -32,6 +37,13 @@ func run() int {
 	}
 	if in := int(os.Stdin.Fd()); term.IsTerminal(in) {
 		app.Secret = func() (string, error) { return secret(ctx, in) }
+		app.Terminal = func() func() {
+			before, err := term.GetState(in)
+			if err != nil {
+				return func() {}
+			}
+			return func() { _ = term.Restore(in, before) }
+		}
 	}
 	return app.Run(ctx, os.Args[1:])
 }
@@ -61,15 +73,20 @@ func secret(ctx context.Context, in int) (string, error) {
 	}
 }
 
-// browser opens a page in the player's browser.
+// browser opens a page in the player's browser. The browser does not get the access key, and
+// Ctrl-C in this terminal does not end it.
 func browser(address string) error {
+	open := []string{"xdg-open"}
 	switch runtime.GOOS {
 	case "darwin":
-		return exec.Command("open", address).Run()
+		open = []string{"open"}
 	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", address).Run()
+		open = []string{"rundll32", "url.dll,FileProtocolHandler"}
 	}
-	return exec.Command("xdg-open", address).Run()
+	cmd := exec.Command(open[0], append(open[1:], address)...)
+	cmd.Env = localrun.Without(os.Environ(), "DELIVERY_KEY")
+	localrun.Apart(cmd)
+	return cmd.Run()
 }
 
 func named() string {

@@ -63,8 +63,14 @@ func (c *call) login() error {
 	if err := fits(answer, &owner); err != nil {
 		return err
 	}
-	if err := c.kept.Set(c.server, settings.Server{Key: key, City: c.kept.Servers[c.server].City}); err != nil {
+	if owner.Login == "" {
+		return unknown()
+	}
+	if err := c.kept.Change(c.server, func(s *settings.Server) { s.Key = key }); err != nil {
 		return err
+	}
+	if now, err := c.client(); err == nil && now.Key != key {
+		c.note("DELIVERY_KEY is set in this terminal and goes first, so other calls here still use the key in it.")
 	}
 	if c.json() {
 		c.say("%s", oneLine(answer))
@@ -97,7 +103,7 @@ func (c *call) logout() error {
 		return err
 	}
 	had := c.kept.Servers[c.server].Key != ""
-	if err := c.kept.Set(c.server, settings.Server{}); err != nil {
+	if err := c.kept.Change(c.server, func(s *settings.Server) { *s = settings.Server{} }); err != nil {
 		return err
 	}
 	switch {
@@ -122,10 +128,11 @@ func (c *call) use() error {
 	if err != nil {
 		return err
 	}
-	keep := c.kept.Servers[c.server]
-	keep.City = city.City
-	if err := c.kept.Set(c.server, keep); err != nil {
+	if err := c.kept.Change(c.server, func(s *settings.Server) { s.City = city.City }); err != nil {
 		return err
+	}
+	if other := c.Env("DELIVERY_CITY"); other != "" && other != city.City && slug(other) != slug(city.Name) {
+		c.note("DELIVERY_CITY is set in this terminal and goes first, so other calls here still go to %q.", other)
 	}
 	if c.json() {
 		return c.asJSON(city)
