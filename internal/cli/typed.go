@@ -106,8 +106,9 @@ func (c *call) operation(city string, t calls.Call, params map[string]any) error
 	}
 	// Somebody who asks whether a command can be sent wants the number a sent one would end with.
 	var asked struct {
-		Accepted *bool   `json:"accepted"`
-		Code     *string `json:"code"`
+		Accepted *bool           `json:"accepted"`
+		Code     *string         `json:"code"`
+		Trip     json.RawMessage `json:"trip"`
 	}
 	_ = json.Unmarshal(answer, &asked)
 	no := asked.Accepted != nil && !*asked.Accepted
@@ -116,6 +117,12 @@ func (c *call) operation(city string, t calls.Call, params map[string]any) error
 		c.say("%s", oneLine(answer))
 	case no:
 		c.say("it would be refused: %s", words.Because(asked.Code))
+		// What is refused only now still leads somewhere.
+		if asked.Trip != nil {
+			if err := show.Answer(c.Out, []byte(`{"trip":`+string(asked.Trip)+`}`)); err != nil {
+				return err
+			}
+		}
 	case string(oneLine(answer)) == "{}":
 		c.say("done")
 	default:

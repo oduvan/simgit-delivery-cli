@@ -90,7 +90,7 @@ func newGame(t *testing.T) *game {
 		case !ok && r.Method == "POST":
 			answer = data(calls.Operations[slices.IndexFunc(calls.Operations, func(c calls.Call) bool { return strings.HasSuffix(r.URL.Path, "/"+c.Name) })].Answer)
 			if strings.HasSuffix(r.URL.Path, "/can") {
-				answer = `{"accepted":true}`
+				answer = `{"accepted":true,"tick":7}`
 			}
 		case !ok:
 			status, answer = 404, `{"error":"there is no such city"}`
@@ -366,12 +366,16 @@ func TestWhatACommandEndsWith(t *testing.T) {
 			t.Errorf("%s: as data it ends with %d and says %q", answer, number, out)
 		}
 	}
-	g.set("POST /api/cities/3/operations/can", `{"accepted":false,"code":"no_route"}`)
+	g.set("POST /api/cities/3/operations/can", `{"accepted":false,"code":"wrong_place","tick":7,"trip":{"stops":[{"business":"4","place":"9","ticks":3,"load":[]}],"ticks":4,"route_length":30,"fuel":240,"in_time":true,"spare":50}}`)
+	if out, _, number := p.types(append([]string{"can"}, command()...)...); !strings.Contains(out, "\ntrip\n  stops\n    business  place  ticks  load\n") || number != Refused {
+		t.Errorf("can ends with %d and says %q", number, out)
+	}
+	g.set("POST /api/cities/3/operations/can", `{"accepted":false,"code":"no_route","tick":7}`)
 	if out, _, number := p.types(append([]string{"can"}, command()...)...); !strings.HasPrefix(out, "it would be refused: no_route.") || number != Refused {
 		t.Errorf("can ends with %d and says %q", number, out)
 	}
-	g.set("POST /api/cities/3/operations/can", `{"accepted":true,"ticks":12}`)
-	if out := p.works(append([]string{"can"}, command()...)...); out != "accepted  yes\nticks     12\n" {
+	g.set("POST /api/cities/3/operations/can", `{"accepted":true,"tick":7,"ticks":12}`)
+	if out := p.works(append([]string{"can"}, command()...)...); out != "accepted  yes\ntick      7\nticks     12\n" {
 		t.Errorf("can says %q", out)
 	}
 	for _, a := range g.last() {
