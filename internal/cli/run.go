@@ -35,11 +35,11 @@ func runHelp() [][]string {
 		{"--seed <number>", "The same seed and the same settings give the same city."},
 	}
 	for _, s := range calls.Settings {
-		text := s.Text
+		takes := "<number>"
 		if len(s.Values) > 0 {
-			text += " One of: " + strings.Join(s.Values, ", ") + "."
+			takes = strings.Join(s.Values, "|")
 		}
-		rows = append(rows, []string{"--" + option(s.Name) + " <" + s.Kind + ">", text + " Without it: " + s.First + "."})
+		rows = append(rows, []string{"--" + option(s.Name) + " " + takes, s.Text + " Without it: " + s.First + "."})
 	}
 	return append(rows,
 		[]string{"--debug", "Do not start the first program, but say how your editor or your debugger starts it."},
