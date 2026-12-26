@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -25,9 +26,10 @@ import (
 // of the machine, and install.ps1 in every PowerShell that is there. The game's own repository installs the
 // real CLI from the real server with the line that players type.
 
-// shop is a made-up server that gives out the CLI.
+// shop is a made-up server that gives out the CLI. A test changes it while it runs, with set.
 type shop struct {
 	*httptest.Server
+	busy   sync.Mutex
 	files  map[string]string
 	sums   map[string]string // in place of the right ones
 	breaks string            // the file whose download breaks off
@@ -46,6 +48,8 @@ func newShop(t *testing.T) *shop {
 		}
 	}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.busy.Lock()
+		defer s.busy.Unlock()
 		name := strings.TrimPrefix(r.URL.Path, "/cli/")
 		text, there := s.files[name]
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -74,6 +78,13 @@ func newShop(t *testing.T) *shop {
 	}))
 	t.Cleanup(s.Close)
 	return s
+}
+
+// set changes what the server does, while it answers nobody.
+func (s *shop) set(do func()) {
+	s.busy.Lock()
+	defer s.busy.Unlock()
+	do()
 }
 
 // program is what is given out: a script that says which one it is. It is as large as half a megabyte.
@@ -257,7 +268,7 @@ func TestAnInstallThatGoesWrong(t *testing.T) {
 			s := newShop(t)
 			m := newMachine(t, s, append(fetching(t), "sleep")...)
 			m.old(here)
-			c.do(m, s)
+			s.set(func() { c.do(m, s) })
 			out, err := m.installs(text)
 			if files, says := m.left(here); err == nil || !strings.Contains(out, c.want) || !slices.Equal(files, []string{here}) || says != "old" {
 				t.Errorf("it ends with %v, there are %v, and the program says %q\n%s", err, files, says, out)
@@ -495,7 +506,7 @@ func TestInstallingInPowerShell(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(m.home, "come.txt"), []byte(line), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				c.do(s)
+				s.set(func() { c.do(s) })
 				for _, before := range []string{"", "old"} {
 					if before != "" {
 						m.old("my tools/it's $HOME/" + program)

@@ -16,6 +16,7 @@ jobs:
     name: The tests
     runs-on: ${{ matrix.system }}
     strategy:
+      fail-fast: false # a failure on one kind of machine must not hide one on another
       matrix:
         system: [ubuntu-latest, macos-latest, windows-latest]
     steps:
