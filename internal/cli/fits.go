@@ -14,6 +14,7 @@ func fits(answer json.RawMessage, into any) error {
 	answer = bytes.TrimSpace(answer)
 	var said map[string]json.RawMessage
 	_ = json.Unmarshal(answer, &said)
+	delete(said, "code")
 	if _, bad := said["error"]; bad && len(said) == 1 {
 		return unknown()
 	}

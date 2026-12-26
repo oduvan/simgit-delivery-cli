@@ -37,7 +37,8 @@ const (
 type Error struct {
 	Why      Why
 	Sentence string
-	Perhaps  bool // the server may have done it all the same: the request went out, and no answer came
+	Code     string // the refusal code of the game, when it gave one
+	Perhaps  bool   // the server may have done it all the same: the request went out, and no answer came
 }
 
 func (e *Error) Error() string { return e.Sentence }
@@ -197,6 +198,7 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, sen
 func refused(status int, text []byte, server string) error {
 	var said struct {
 		Error string `json:"error"`
+		Code  string `json:"code"`
 	}
 	_ = json.Unmarshal(text, &said)
 	why, perhaps := NoAnswer, status >= 500
@@ -210,7 +212,7 @@ func refused(status int, text []byte, server string) error {
 	if said.Error == "" {
 		said.Error = fmt.Sprintf("%s answered with the status %d and no reason", server, status)
 	}
-	return &Error{Why: why, Sentence: said.Error, Perhaps: perhaps}
+	return &Error{Why: why, Sentence: said.Error, Code: said.Code, Perhaps: perhaps}
 }
 
 // reason is what went wrong on the way, without the address: a call already says which server.

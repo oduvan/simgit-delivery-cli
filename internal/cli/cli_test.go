@@ -68,6 +68,7 @@ func newGame(t *testing.T) *game {
 		"GET /api/cities/3/data/city":    data(deliveryapi.City{Tick: 3402, Day: 57}),
 		"POST /api/cities/3/commands":    `{"accepted":true,"command_id":"9"}`,
 		"GET /api/cities/3/changes":      changed(3402, deliveryapi.TickChange{Tick: 3401, Events: []deliveryapi.Event{{Name: "idle", Car: ptr("2"), Why: ptr("arrived")}, {Name: "from_the_future", Car: ptr("1")}}}, deliveryapi.TickChange{Tick: 3402}),
+		statusRoute:                      `[]`,
 		"GET /api/cities/3/data/unknown": `404 {"error":"there is no readable data with this name"}`,
 	}}
 	g.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -445,6 +446,7 @@ Company  Red Line  one of 2 companies
 Cash     12_480
 Cars     car 1     stands at place 14 · fuel 90 of 100
          car 2     drives to place 9, with no driver · fuel 1_000 of 2_000
+Code     none      no repository is connected
 `
 	if out := p.works("status"); out != want {
 		t.Errorf("status says\n%s", out)
@@ -515,7 +517,7 @@ func TestTheHelpNamesEveryCall(t *testing.T) {
 			t.Errorf("the help of %q is %q", c.Words, one)
 		}
 		for _, x := range c.Params {
-			if !strings.Contains(one, x.Text) {
+			if !isCode(x) && !strings.Contains(one, x.Text) { // the help of code speaks of a folder
 				t.Errorf("the help of %q does not say what %s is", c.Words, x.Name)
 			}
 		}

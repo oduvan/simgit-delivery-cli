@@ -333,6 +333,8 @@ type LiveMessage struct {
 	Me *Me `json:"me,omitempty"`
 	// What changed in one tick.
 	Tick *TickChange `json:"tick,omitempty"`
+	// True when code_status() has news for the viewer's own company: a push, a start, a stop or an error.
+	Code *bool `json:"code,omitempty"`
 	// True when the city sleeps: no tick comes until one of its players opens it or sends a command. The next tick says that it is awake again.
 	Asleep *bool `json:"asleep,omitempty"`
 	// In the first message of a local run: which run it is. A page that opens its line again names it, because another run may stand at the same address by then.
@@ -343,6 +345,8 @@ type LiveMessage struct {
 type Error struct {
 	// A sentence that says what is wrong.
 	Error string `json:"error"`
+	// One of the refusal codes, when one fits, such as no_program.
+	Code *string `json:"code,omitempty"`
 }
 
 // CommandAnswer is a shape of the API. The answer to a command: accepted, with its command id, or refused, with its code.
@@ -387,6 +391,152 @@ type CityEntry struct {
 	Day int64 `json:"day"`
 	// Whether the city sleeps.
 	Asleep bool `json:"asleep"`
+}
+
+// ProgramStatus is a shape of the API. How the uploaded program of one repository does.
+type ProgramStatus struct {
+	// The number of the repository on GitHub. It stays when the repository gets another name.
+	ID string `json:"id"`
+	// Its name, such as ana-k/cars.
+	Repository string `json:"repository"`
+	// The language of its program.
+	// One of: python.
+	Language string `json:"language"`
+	// Its main branch. A push to another branch does nothing. Left out until the game has looked at the repository.
+	Branch *string `json:"branch,omitempty"`
+	// Whether the repository was made from the starter.
+	Starter bool `json:"starter"`
+	// Why the game cannot read the repository any more, and what to do. The program runs on.
+	Trouble *string `json:"trouble,omitempty"`
+	// empty: no version was accepted yet, so there is nothing to run. waiting: it starts as soon as it can, when its city is awake and the server has a place for it. running: it gets its events. crashed: it stopped by itself and starts again soon. broken: it stopped three times in a row or more.
+	// One of: empty, waiting, running, crashed, broken.
+	State string `json:"state"`
+	// The version that runs, or that starts next. The first commit the game saw is version 1, and each new one counts one up.
+	Version *int64 `json:"version,omitempty"`
+	// The commit of that version.
+	Commit *string `json:"commit,omitempty"`
+	// The tick since which it runs.
+	Since *int64 `json:"since,omitempty"`
+	// How many errors came since it runs.
+	ErrorsSince int64 `json:"errors_since"`
+	// How often it stopped by itself, in a row. After 300 ticks of running they are forgotten.
+	Crashes int64 `json:"crashes"`
+	// The tick of the first of them.
+	FirstCrash *int64 `json:"first_crash,omitempty"`
+	// The tick at which it starts again after a crash.
+	NextStart *int64 `json:"next_start,omitempty"`
+	// Whether it waits because too many programs run on the server.
+	NoRoom bool `json:"no_room"`
+	// The newest push. Left out when nothing was pushed yet.
+	Push *Push `json:"push,omitempty"`
+	// The newest errors, at most 50, also of earlier versions. The newest is first.
+	Errors []ProgramError `json:"errors"`
+}
+
+// Push is a shape of the API. The newest commit of the main branch of a repository that the game has seen, and what became of it.
+type Push struct {
+	// Its version.
+	Version int64 `json:"version"`
+	// The commit.
+	Commit string `json:"commit"`
+	// When the game saw it, as an RFC 3339 time.
+	At string `json:"at"`
+	// empty: it has no start file, and the repository never had a program. checking: the game looks at it now. accepted: its code can run. refused: its code cannot run, and the last accepted version keeps running.
+	// One of: empty, checking, accepted, refused.
+	State string `json:"state"`
+	// For a refused push: the file with the mistake, when it is about one.
+	File *string `json:"file,omitempty"`
+	// For a refused push: the line, when it is known.
+	Line *int64 `json:"line,omitempty"`
+	// For a refused push: what is wrong.
+	Why *string `json:"why,omitempty"`
+}
+
+// ProgramError is a shape of the API. Something that went wrong in a program. The same error again counts up, and the rest is of its newest time.
+type ProgramError struct {
+	// The version of the program.
+	Version int64 `json:"version"`
+	// The tick of the city when it happened.
+	Tick int64 `json:"tick"`
+	// How often it happened.
+	Count int64 `json:"count"`
+	// The file of the player's code, when it is known.
+	File *string `json:"file,omitempty"`
+	// The line, when it is known.
+	Line *int64 `json:"line,omitempty"`
+	// What went wrong, as the language prints it, or a sentence of the game.
+	Text string `json:"text"`
+	// The event the program was handling, in words, when it was one.
+	During *string `json:"during,omitempty"`
+	// Whether the program ended with it.
+	Ends bool `json:"ends"`
+	// The last lines the program printed or logged just before, at most 20.
+	Before []string `json:"before"`
+}
+
+// CodeFile is a shape of the API. One file of code.
+type CodeFile struct {
+	// Its name with its folders, from the top of the repository, such as main.py or roads/plan.py.
+	Name string `json:"name"`
+	// What is in it.
+	Text string `json:"text"`
+}
+
+// CodeCheck is a shape of the API. Whether code would be accepted.
+type CodeCheck struct {
+	// Whether a push of this code would be accepted.
+	Accepted bool `json:"accepted"`
+	// The file with the mistake, when it is about one.
+	File *string `json:"file,omitempty"`
+	// The line, when it is known.
+	Line *int64 `json:"line,omitempty"`
+	// What is wrong.
+	Why *string `json:"why,omitempty"`
+}
+
+// RepositoryList is a shape of the API. The repositories on GitHub that the player gave the game access to. Only a player signed in on the website gets it.
+type RepositoryList struct {
+	// Whether repositories can be connected on this server.
+	Available bool `json:"available"`
+	// The repositories of the player's own GitHub account, by name.
+	Repositories []RepositoryEntry `json:"repositories"`
+	// The page of GitHub where the player gives access to more. Empty when repositories cannot be connected here.
+	Access string `json:"access"`
+	// The page of GitHub where a repository is made from the starter. A page may add &name= with a name. Left out when this server knows no starter.
+	Create *string `json:"create,omitempty"`
+	// The languages a program can be written in.
+	Languages []string `json:"languages"`
+	// How many repositories a company may have.
+	Most int64 `json:"most"`
+}
+
+// RepositoryEntry is a shape of the API. One repository of the player.
+type RepositoryEntry struct {
+	// Its number on GitHub.
+	ID string `json:"id"`
+	// Its name, such as ana-k/cars.
+	Name string `json:"name"`
+	// Whether only the player sees it on GitHub.
+	Private bool `json:"private"`
+	// What GitHub thinks it is mostly written in.
+	Language *string `json:"language,omitempty"`
+	// Whether it runs a company already. One repository serves one company.
+	Taken bool `json:"taken"`
+	// The city of that company, when it is one of the player's.
+	City *string `json:"city,omitempty"`
+	// What that city is called.
+	CityName *string `json:"city_name,omitempty"`
+}
+
+// ConnectRepository is a shape of the API. What the website sends to connect a repository to the player's company in a city.
+type ConnectRepository struct {
+	// The number of the repository on GitHub.
+	Repository string `json:"repository"`
+	// The language of its program.
+	// One of: python.
+	Language string `json:"language"`
+	// The repository of the company whose place it takes. That one is taken away in the same step.
+	Instead *string `json:"instead,omitempty"`
 }
 
 // NewCity is a shape of the API. What the website sends to create a solo city. This is not a call of the player API: only a signed-in player can do it.
@@ -679,6 +829,14 @@ type FuelBelowEvent struct {
 	Cause *string `json:"cause,omitempty"`
 }
 
+// EventSays is each event as a sentence for a person, with its fields in braces.
+var EventSays = map[string]string{
+	EventIdle:          "car {car} is free ({why})",
+	EventCommandFailed: "command {command} failed: {code}",
+	EventStarted:       "the program started ({why}), rules version {version}",
+	EventFuelBelow:     "car {car} has {fuel} fuel, less than {x}",
+}
+
 // CommandCarGoTo is the command "car.go_to". Drive to a place by the shortest route.
 const CommandCarGoTo = "car.go_to"
 
@@ -773,6 +931,36 @@ type MemoryRemoveParams struct {
 	Name string `json:"name"`
 }
 
+// OperationCodeStatus is the operation "code_status". How the company's uploaded programs do: one entry for each connected repository, in the order they were connected.
+// Uploaded code may not use it. The CLI, MCP, the UI and the extension may.
+// Its answer is []ProgramStatus.
+const OperationCodeStatus = "code_status"
+
+// CodeStatusParams are the parameters of the operation "code_status".
+type CodeStatusParams struct {
+}
+
+// OperationRestartCode is the operation "restart_code". Restart the program of one repository: its newest version that passed the check. The others keep running, and cars, cash and memory are not touched. Without any version there is nothing to start, which has the code no_program.
+// Uploaded code may not use it. The CLI, MCP, the UI and the extension may.
+const OperationRestartCode = "restart_code"
+
+// RestartCodeParams are the parameters of the operation "restart_code".
+type RestartCodeParams struct {
+	// The repository, such as ana-k/cars. It can be left out when the company has only one.
+	Repository *string `json:"repository,omitempty"`
+}
+
+// OperationCheckCode is the operation "check_code". Ask whether this code would be accepted, without pushing it. Nothing is kept, and nothing runs. The whole request may have 1 MB.
+// Uploaded code may not use it. The CLI, MCP, the UI and the extension may.
+// Its answer is CodeCheck.
+const OperationCheckCode = "check_code"
+
+// CheckCodeParams are the parameters of the operation "check_code".
+type CheckCodeParams struct {
+	// Every file of the code.
+	Files []CodeFile `json:"files"`
+}
+
 // OperationChanges is the operation "changes". Get the events and the changed data since a tick. When nothing is newer, the server waits up to 20 seconds for the next tick. At most 100 ticks come in one answer.
 // Uploaded code may not use it. The CLI, MCP, the UI and the extension may.
 // Its answer is Changes.
@@ -821,7 +1009,7 @@ const DataCityMap = "city.map"
 // Its type is Me.
 const DataMe = "me"
 
-// DataMemory names the readable data "memory". The company's memory: each value, with who wrote it last and at which tick.
+// DataMemory names the readable data "memory". The company's memory: each value, with who wrote it last and at which tick. A memory of more than 4 MB can only be read value by value.
 // Private: only the company it belongs to can read it.
 // Its type is []MemoryValue.
 const DataMemory = "memory"
@@ -846,3 +1034,6 @@ const CodeNotDriving = "not_driving"
 
 // CodeNotHere is the refusal code "not_here". A player reads: This cannot be done from here: the operation is for programs outside, or for code alone.
 const CodeNotHere = "not_here"
+
+// CodeNoProgram is the refusal code "no_program". A player reads: The repository has no version that passed the check, so there is no program to start.
+const CodeNoProgram = "no_program"

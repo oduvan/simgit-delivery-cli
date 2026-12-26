@@ -18,7 +18,7 @@ func (o options) last(name string) string {
 }
 
 // switches are the options that stand alone. After every other one comes its value.
-var switches = []string{"json", "help", "follow", "new", "paused", "open", "debug", "offline", "quiet"}
+var switches = []string{"json", "help", "follow", "new", "paused", "open", "debug", "offline", "quiet", "errors"}
 
 // filled are the options that mean nothing without a value. An empty one is most often a variable
 // of a script that was not set, and the call would then go to another city than the script means.

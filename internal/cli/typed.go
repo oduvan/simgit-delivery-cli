@@ -22,8 +22,10 @@ var special = map[string]struct {
 	more    string
 	do      func(*call, map[string]any) error
 }{
-	"cities":  {nil, "", (*call).cities},
-	"changes": {[]string{"follow"}, "Without a tick it shows the last 100. With --follow it goes on and prints what comes, from now or from the tick you name.", (*call).changes},
+	"cities":      {nil, "", (*call).cities},
+	"code_status": {[]string{"errors"}, "With --errors it shows every error that is kept, in full, with what the program printed just before.", (*call).codeStatus},
+	"check_code":  {nil, "Without a folder it is the one you are in. It can be one file too. Hidden folders and Python environments are left out.", (*call).codeCheck},
+	"changes":     {[]string{"follow"}, "Without a tick it shows the last 100. With --follow it goes on and prints what comes, from now or from the tick you name.", (*call).changes},
 }
 
 // typed does a call of the generated table.
@@ -42,7 +44,9 @@ func (c *call) typed() error {
 		allowed = append(allowed, "reason")
 	}
 	for _, p := range t.Params {
-		allowed = append(allowed, option(p.Name))
+		if !isCode(p) {
+			allowed = append(allowed, option(p.Name))
+		}
 	}
 	s, isSpecial := special[t.Name]
 	if err := c.allows(append(allowed, s.options...)); err != nil {
@@ -199,7 +203,9 @@ func Usage(t calls.Call) string {
 	}
 	line = append(line, t.Words[1:]...)
 	for _, p := range t.Params {
-		if p.Optional {
+		if isCode(p) {
+			line = append(line, "[folder]")
+		} else if p.Optional {
 			line = append(line, "["+p.Name+"]")
 		} else {
 			line = append(line, "<"+p.Name+">")
@@ -233,6 +239,18 @@ func values(t calls.Call, words []string, given options) (map[string]any, error)
 			}
 			params[p.Name] = map[string]any{"name": inner.Name, "params": of}
 			words = nil
+			continue
+		}
+		if isCode(p) {
+			from := "."
+			if len(words) > 0 {
+				from, words = words[0], words[1:]
+			}
+			files, err := readCode(from)
+			if err != nil {
+				return nil, err
+			}
+			params[p.Name] = files
 			continue
 		}
 		text := given.last(option(p.Name))

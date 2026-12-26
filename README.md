@@ -13,10 +13,15 @@ Now working in the city "Riverton".
 $ delivery car 2 go-to 14 --reason "trying a route by hand"
 accepted
 $ delivery status
+$ delivery code status
 ```
 
 You make an access key on the game's website, in **Settings**. `delivery help` lists every call, and
 `delivery help <call>` says more about one.
+
+`delivery code check` asks the game whether the code in this folder would be accepted, before you push it.
+`delivery code status` says which version of your program runs, what became of your last push, and which
+errors there were. `--errors` shows them in full.
 
 ## A city on your machine
 
@@ -41,7 +46,8 @@ Look at it: http://127.0.0.1:53211/cities/1
 
 ## For your own programs
 
-- `--json` prints the answer as data, one line of JSON. An error is `{"error": "…"}`.
+- `--json` prints the answer as data, one line of JSON. An error is `{"error": "…"}`,
+  with a `"code"` next to it when the game has one for it.
   `delivery help --json` lists every call as data.
 - A call ends with a number: **0** it worked, **1** the CLI broke, **2** the line cannot be read, or
   names something that is not there, **3** the game refused it, **4** you are not allowed to do it,

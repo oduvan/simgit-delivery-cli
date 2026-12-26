@@ -8,7 +8,7 @@ import "github.com/oduvan/simgit-delivery-cli/internal/deliveryapi"
 // Param is a value that is typed.
 type Param struct {
 	Name     string
-	Kind     string   // int, text, bool, id, enum, list, shape, any, or command: a whole command
+	Kind     string   // int, text, bool, id, enum, list, shape, any, command: a whole command, or files: the code in a folder
 	Of       string   // for an id what it points at, for a shape its name, for a list the kind of its elements
 	Values   []string // for an enum
 	Optional bool
@@ -70,6 +70,13 @@ var Operations = []Call{
 	{Name: "memory_remove", Words: []string{"memory", "del"}, Thing: "", Text: "Remove one value of the company's memory. Removing a value that is not there is not an error.", Answer: struct{}{}, Params: []Param{
 		{Name: "name", Kind: "text", Text: "The name of the value."},
 	}},
+	{Name: "code_status", Words: []string{"code", "status"}, Thing: "", Text: "How the company's uploaded programs do: one entry for each connected repository, in the order they were connected.", Answer: []deliveryapi.ProgramStatus(nil)},
+	{Name: "restart_code", Words: []string{"code", "restart"}, Thing: "", Text: "Restart the program of one repository: its newest version that passed the check. The others keep running, and cars, cash and memory are not touched. Without any version there is nothing to start, which has the code no_program.", Answer: struct{}{}, Params: []Param{
+		{Name: "repository", Kind: "text", Text: "The repository, such as ana-k/cars. It can be left out when the company has only one.", Optional: true},
+	}},
+	{Name: "check_code", Words: []string{"code", "check"}, Thing: "", Text: "Ask whether this code would be accepted, without pushing it. Nothing is kept, and nothing runs. The whole request may have 1 MB.", Answer: deliveryapi.CodeCheck{}, Params: []Param{
+		{Name: "files", Kind: "files", Text: "Every file of the code."},
+	}},
 	{Name: "changes", Words: []string{"changes"}, Thing: "", Text: "Get the events and the changed data since a tick. When nothing is newer, the server waits up to 20 seconds for the next tick. At most 100 ticks come in one answer.", Answer: deliveryapi.Changes{}, Params: []Param{
 		{Name: "since", Kind: "int", Text: "The last tick the caller has seen."},
 	}},
@@ -82,7 +89,7 @@ var Data = []Datum{
 	{Name: "me.cars", Private: true, Text: "Each of the company's cars, in full.", Answer: []deliveryapi.MyCar(nil)},
 	{Name: "city.map", Private: false, Text: "The map: nodes, roads, districts, items, businesses and the start place.", Answer: deliveryapi.Map{}},
 	{Name: "me", Private: true, Text: "The company's own data: cash, cars and drivers.", Answer: deliveryapi.Me{}},
-	{Name: "memory", Private: true, Text: "The company's memory: each value, with who wrote it last and at which tick.", Answer: []deliveryapi.MemoryValue(nil)},
+	{Name: "memory", Private: true, Text: "The company's memory: each value, with who wrote it last and at which tick. A memory of more than 4 MB can only be read value by value.", Answer: []deliveryapi.MemoryValue(nil)},
 }
 
 // Settings are what a new city can be set up with, for a local run.
@@ -110,4 +117,5 @@ var Codes = map[string]string{
 	"no_driver":   "The car has no driver assigned.",
 	"not_driving": "The car is not driving, so it cannot halt.",
 	"not_here":    "This cannot be done from here: the operation is for programs outside, or for code alone.",
+	"no_program":  "The repository has no version that passed the check, so there is no program to start.",
 }

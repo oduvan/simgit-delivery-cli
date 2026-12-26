@@ -108,8 +108,12 @@ func (c *call) status() error {
 	if err != nil {
 		return err
 	}
+	code, programs, err := c.programs(city)
+	if err != nil {
+		return err
+	}
 	if c.json() {
-		return c.asJSON(map[string]any{"name": picture.Name, "city": picture.City, "companies": picture.Companies, "me": answer})
+		return c.asJSON(map[string]any{"name": picture.Name, "city": picture.City, "companies": picture.Companies, "me": answer, "code": json.RawMessage(code)})
 	}
 	c.say("%s · day %s, tick %s", show.Clean(picture.Name), number(picture.City.Day), number(picture.City.Tick))
 	company, others := "–", "alone in the city"
@@ -134,6 +138,20 @@ func (c *call) status() error {
 	}
 	if len(me.Cars) == 0 {
 		rows = append(rows, []string{"Cars", "none", ""})
+	}
+	for i, p := range programs {
+		name := ""
+		if i == 0 {
+			name = "Code"
+		}
+		does := state(p)
+		if p.Push != nil && p.Push.State == "refused" {
+			does += " · the newest push was refused"
+		}
+		rows = append(rows, []string{name, show.Clean(p.Repository), does})
+	}
+	if len(programs) == 0 {
+		rows = append(rows, []string{"Code", "none", "no repository is connected"})
 	}
 	var b strings.Builder
 	show.Table(&b, rows, nil, "")

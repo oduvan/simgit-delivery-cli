@@ -98,7 +98,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 	if err == nil {
 		return Worked
 	}
-	number, sentence := Broke, err.Error()
+	number, sentence, code := Broke, err.Error(), ""
 	var end *ended
 	var asked *client.Error
 	switch {
@@ -107,19 +107,26 @@ func (a *App) Run(ctx context.Context, args []string) int {
 	case errors.As(err, &end):
 		number = end.number
 	case errors.As(err, &asked):
-		number = map[client.Why]int{client.Wrong: BadLine, client.NotAllowed: NotAllowed, client.NoAnswer: NoServer}[asked.Why]
+		number, code = map[client.Why]int{client.Wrong: BadLine, client.NotAllowed: NotAllowed, client.NoAnswer: NoServer}[asked.Why], asked.Code
+		if asked.Why == client.Wrong && code != "" {
+			number = Refused // the line is good, and the game says no
+		}
 	}
 	if sentence != "" {
-		c.complain(sentence)
+		c.complain(sentence, code)
 	}
 	return number
 }
 
-// complain says what went wrong. For a program it is an answer like any other. When answers cannot
+// complain says what went wrong, with the refusal code of the game when there is one. For a program it is an answer like any other. When answers cannot
 // be written, it goes where a person sees it.
-func (c *call) complain(sentence string) {
+func (c *call) complain(sentence, code string) {
 	if c.json() {
-		text, _ := json.Marshal(map[string]string{"error": sentence})
+		said := map[string]string{"error": sentence}
+		if code != "" {
+			said["code"] = code
+		}
+		text, _ := json.Marshal(said)
 		if c.say("%s", text); c.Out.Err() == nil {
 			return
 		}

@@ -21,6 +21,8 @@ ended, 7 a local run could not have its starting point, 130 you stopped it with 
 Instead of signing in, a program can set DELIVERY_KEY, DELIVERY_CITY and DELIVERY_SERVER.
 `
 
+const folderText = "The folder with the code, or one file."
+
 // helped is the help about one call, as data.
 type helped struct {
 	Usage   string       `json:"usage"`
@@ -72,6 +74,10 @@ func (c *call) helpAsData() error {
 	for _, t := range found {
 		h := helped{Usage: Usage(t), Text: strings.TrimSpace(t.Text + " " + special[t.Name].more)}
 		for _, p := range t.Params {
+			if isCode(p) {
+				h.Params = append(h.Params, helpedPart{Name: "folder", Text: folderText, Optional: true})
+				continue
+			}
 			h.Params = append(h.Params, helpedPart{p.Name, p.Text, p.Optional, p.Values})
 		}
 		out.Calls = append(out.Calls, h)
@@ -132,6 +138,10 @@ func (c *call) help() error {
 		}
 		var rows [][]string
 		for _, p := range t.Params {
+			if isCode(p) {
+				rows = append(rows, []string{"<folder>", folderText})
+				continue
+			}
 			text := p.Text
 			if len(p.Values) > 0 {
 				text += " One of: " + strings.Join(p.Values, ", ") + "."
