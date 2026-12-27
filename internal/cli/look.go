@@ -244,7 +244,7 @@ func money(me *deliveryapi.Me) string {
 
 // news is what changed in a company at a tick, a line for each thing. Where a car is on its
 // way and its fuel change at every tick, and the drivers are paid at every tick, so they are no news.
-// Every other payment comes with an event of the same tick, but the money of a bid is only put aside. Without a "was",
+// Every other payment comes with an event of the same tick, but the money for bids is only put aside. Without a "was",
 // everything is new.
 func news(was, now *deliveryapi.Me, events []deliveryapi.Event) []string {
 	var lines []string
