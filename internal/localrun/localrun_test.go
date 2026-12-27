@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -503,6 +504,9 @@ func TestARunForADebugger(t *testing.T) {
 				t.Error(err)
 				return
 			}
+			if names := regexp.MustCompile(`(?m)^[A-Z_]+`).FindAllString(string(values), -1); !slices.Equal(names, []string{"DELIVERY_SOCKET", "PYTHONPATH", "PYTHONHASHSEED", "PYTHONSAFEPATH"}) {
+				t.Errorf("the file for the editor holds %v", names)
+			}
 			cmd := exec.Command(r.Python, "-m", "delivery", r.Programs[0].File)
 			cmd.Env = append(slices.Clone(r.Env), strings.Split(strings.TrimSpace(string(values)), "\n")...)
 			if err := cmd.Start(); err != nil {
@@ -546,6 +550,9 @@ func TestTheFileForADebugger(t *testing.T) {
 	if text, _ := os.ReadFile(filepath.Join(own, ".gitignore")); string(text) != "*\n" {
 		t.Errorf("git is told %q", text)
 	}
+	if about, err := os.Stat(filepath.Join(own, "debug.env")); err != nil || runtime.GOOS != "windows" && about.Mode().Perm() != 0o600 {
+		t.Errorf("others on this machine may read the file: %v, %v", about, err)
+	}
 	two, err := r.leave(folder, []string{"DELIVERY_SOCKET=two", "A=b c"})
 	one()
 	if text, _ := os.ReadFile(filepath.Join(own, "debug.env")); err != nil || string(text) != "DELIVERY_SOCKET=two\nA=b c\n" {
@@ -554,6 +561,20 @@ func TestTheFileForADebugger(t *testing.T) {
 	two()
 	if names() != nil {
 		t.Errorf("%v is left", names())
+	}
+	// What the player told git about that folder stays.
+	if err := errors.Join(os.MkdirAll(own, 0o700), os.WriteFile(filepath.Join(own, ".gitignore"), []byte("debug.env\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if two, err = r.leave(folder, []string{"DELIVERY_SOCKET=mine"}); err != nil {
+		t.Fatal(err)
+	}
+	two()
+	if text, _ := os.ReadFile(filepath.Join(own, ".gitignore")); string(text) != "debug.env\n" {
+		t.Errorf("the player's own .gitignore is now %q", text)
+	}
+	if err := os.RemoveAll(own); err != nil {
+		t.Fatal(err)
 	}
 	two, err = r.leave(folder, []string{"DELIVERY_SOCKET=three"})
 	if err := errors.Join(err, os.WriteFile(filepath.Join(own, "mine"), nil, 0o600)); err != nil {

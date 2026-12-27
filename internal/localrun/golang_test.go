@@ -314,6 +314,10 @@ func TestTheBuildFlagsInAFolderWithASpace(t *testing.T) {
 	t.Setenv("TMPDIR", folder)
 	t.Setenv("TMP", folder) // on Windows
 	r.Debug = true
+	// So an editor reads a value: one quote at each end goes away. The program for Go in VS Code does it, for example.
+	unquoted := func(value string) string {
+		return strings.Trim(value, `"'`)
+	}
 	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
 	go func() {
 		for ctx.Err() == nil && !strings.Contains(r.out.String(), "DELIVERY_SOCKET=") {
@@ -325,8 +329,13 @@ func TestTheBuildFlagsInAFolderWithASpace(t *testing.T) {
 			t.Error(err)
 			return
 		}
+		read := strings.Split(strings.TrimSpace(string(values)), "\n")
+		for i, one := range read {
+			name, value, _ := strings.Cut(one, "=")
+			read[i] = name + "=" + unquoted(value)
+		}
 		build := exec.CommandContext(ctx, r.Go, "build", "-o", filepath.Join(r.home, "debugged.exe"), ".")
-		build.Dir, build.Env = filepath.Dir(r.Programs[0].File), append(os.Environ(), strings.Split(strings.TrimSpace(string(values)), "\n")...)
+		build.Dir, build.Env = filepath.Dir(r.Programs[0].File), append(os.Environ(), read...)
 		if out, err := build.CombinedOutput(); err != nil {
 			t.Errorf("with %s Go says %v:\n%s", values, err, out)
 		}

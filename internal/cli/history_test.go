@@ -113,6 +113,11 @@ func TestNothingInTheHistoryColoursTheScreen(t *testing.T) {
 			t.Errorf("%s: %q", name, text)
 		}
 	}
+	d, s := base()
+	s.File, s.Line, s.Version = ptr("main.py"), ptr(int64(54)), ptr(int64(5))
+	if text := strings.Join(chainLines(d), "\n"); !strings.Contains(text, "main.py:54 of version 5") {
+		t.Errorf("a step of a newer version is shown as %q", text)
+	}
 	for _, l := range []deliveryapi.LogLine{{Repository: bad, Kind: "line"}, {Text: bad, Kind: "line"}, {Text: bad, Kind: "error"}, {Kind: bad}} {
 		if text := logLine(l); strings.Contains(text, "\x1b") {
 			t.Errorf("the log has %q", text)

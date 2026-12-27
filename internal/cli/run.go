@@ -91,8 +91,14 @@ func (c *call) run() error {
 			return err
 		}
 	}
-	if slices.ContainsFunc(cfg.Programs, func(p localrun.Program) bool { return !p.InGo() }) {
-		if cfg.Python, err = python(c.ctx, c.options.last("python"), cfg.Env); err != nil {
+	inPython := func(p localrun.Program) bool { return !p.InGo() }
+	if slices.ContainsFunc(cfg.Programs, inPython) {
+		cfg.Python, err = python(c.ctx, c.options.last("python"), cfg.Env)
+		// The first program is started by the editor, with the Python that is chosen there.
+		if err != nil && cfg.Debug && !c.options.has("python") && !slices.ContainsFunc(cfg.Programs[1:], inPython) {
+			cfg.Python, err = "<Python 3.10 or newer>", nil
+		}
+		if err != nil {
 			return err
 		}
 	}

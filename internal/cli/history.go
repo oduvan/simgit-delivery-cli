@@ -151,6 +151,9 @@ func decided(s deliveryapi.DecisionStep, car *string) string {
 		if s.Line != nil {
 			where += ":" + strconv.FormatInt(*s.Line, 10)
 		}
+		if s.Version != nil { // a push came after the chain began
+			where += " of version " + number(*s.Version)
+		}
 		parts = append(parts, where)
 	}
 	return strings.Join(parts, " · ")
