@@ -64,22 +64,41 @@ func (c *call) show() error {
 }
 
 // days prints the days that are over, a line for each. What came in and went out is a table of its own in the answer,
-// and this is the part that a person looks for.
+// and this is the part that a person looks for. What was spent on licenses and cars is no running cost, and stands there
+// only when there was something.
 func (c *call) days(answer []byte) error {
 	var all []deliveryapi.Day
 	if err := json.Unmarshal(answer, &all); err != nil || len(all) == 0 {
 		return c.put(answer)
 	}
-	rows, right := [][]string{{"day", "income", "salaries", "fuel", "services", "fines", "interest", "profit", "wealth", "owed"}}, []bool{}
-	for range rows[0] {
-		right = append(right, true)
+	columns := []struct {
+		name  string
+		of    func(d deliveryapi.Day) int64
+		spare bool // left out when it is 0 on every day
+	}{
+		{"day", func(d deliveryapi.Day) int64 { return d.Day }, false},
+		{"income", func(d deliveryapi.Day) int64 { return d.Money.Income }, false},
+		{"salaries", func(d deliveryapi.Day) int64 { return d.Money.Salaries }, false},
+		{"fuel", func(d deliveryapi.Day) int64 { return d.Money.Fuel }, false},
+		{"services", func(d deliveryapi.Day) int64 { return d.Money.Service }, false},
+		{"fines", func(d deliveryapi.Day) int64 { return d.Money.Fines }, false},
+		{"interest", func(d deliveryapi.Day) int64 { return d.Money.Interest }, false},
+		{"profit", func(d deliveryapi.Day) int64 { return d.Money.Profit }, false},
+		{"licenses", func(d deliveryapi.Day) int64 { return d.Money.Licenses }, true},
+		{"cars bought", func(d deliveryapi.Day) int64 { return d.Money.CarsBought }, true},
+		{"cars sold", func(d deliveryapi.Day) int64 { return d.Money.CarsSold }, true},
+		{"wealth", func(d deliveryapi.Day) int64 { return d.Wealth }, false},
+		{"owed", func(d deliveryapi.Day) int64 { return d.Owed }, false},
 	}
-	for _, d := range all {
-		row := []string{}
-		for _, n := range []int64{d.Day, d.Money.Income, d.Money.Salaries, d.Money.Fuel, d.Money.Service, d.Money.Fines, d.Money.Interest, d.Money.Profit, d.Wealth, d.Owed} {
-			row = append(row, number(n))
+	rows, right := make([][]string, len(all)+1), []bool{}
+	for _, column := range columns {
+		if column.spare && !slices.ContainsFunc(all, func(d deliveryapi.Day) bool { return column.of(d) != 0 }) {
+			continue
 		}
-		rows = append(rows, row)
+		rows[0], right = append(rows[0], column.name), append(right, true)
+		for i, d := range all {
+			rows[i+1] = append(rows[i+1], number(column.of(d)))
+		}
 	}
 	var b strings.Builder
 	show.Table(&b, rows, right, "")
@@ -211,20 +230,25 @@ func does(car deliveryapi.MyCar) string {
 	return does
 }
 
-// money says the cash of a company, and what it owes when it owes something.
+// money says the cash of a company, what is held for its bids, and what it owes with all its loans.
 func money(me *deliveryapi.Me) string {
-	if me.AutomaticLoan.Owed == 0 {
-		return number(me.Cash)
+	says := number(me.Cash)
+	if me.Held != 0 {
+		says += " · held for bids " + number(me.Held)
 	}
-	return number(me.Cash) + " · owes the bank " + number(me.AutomaticLoan.Owed)
+	if me.Owed != 0 {
+		says += " · owes " + number(me.Owed)
+	}
+	return says
 }
 
 // news is what changed in a company at a tick, a line for each thing. Where a car is on its
 // way and its fuel change at every tick, and the drivers are paid at every tick, so they are no news.
-// Every other payment comes with an event of the same tick. Without a "was", everything is new.
+// Every other payment comes with an event of the same tick, but the money of a bid is only put aside. Without a "was",
+// everything is new.
 func news(was, now *deliveryapi.Me, events []deliveryapi.Event) []string {
 	var lines []string
-	if was == nil || slices.ContainsFunc(events, func(e deliveryapi.Event) bool { return e.Name == deliveryapi.EventPayment }) {
+	if was == nil || was.Held != now.Held || slices.ContainsFunc(events, func(e deliveryapi.Event) bool { return e.Name == deliveryapi.EventPayment }) {
 		lines = append(lines, "cash "+money(now))
 	}
 	before := map[string]deliveryapi.MyCar{}

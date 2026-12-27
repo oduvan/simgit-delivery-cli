@@ -238,7 +238,7 @@ func TestChangesShowsWhatChangedInTheCompany(t *testing.T) {
 	after := func(cash, today, owed int64, cars ...deliveryapi.MyCar) *deliveryapi.Me {
 		me := mine(cash, cars...)
 		me.Today = deliveryapi.Money{RunningCosts: today, Fuel: today}
-		me.AutomaticLoan.Owed = owed
+		me.Owed = owed
 		return &me
 	}
 	g.set("GET /api/cities/3/changes", changed(3409, tick(3401, after(12480, 0, 0, standing, driving)), tick(3402, after(12479, 0, 0, standing, further)),
@@ -254,11 +254,23 @@ tick 3_405  car 1 is gone
 tick 3_406  car 2 stands at place 9, with no driver · carries 1_200 kg for order 12 · fuel 990 of 2_000
 tick 3_407  car 2 stands at place 9, with no driver · carries 1_200 kg for orders 12, 15 · fuel 990 of 2_000
 tick 3_408  payment of -12_033 (fuel)
-tick 3_408  cash 0 · owes the bank 40
+tick 3_408  cash 0 · owes 40
 That is up to tick 3_409. With --json you also get where every car was. To go on from here: delivery changes --since 3409
 `
 	if out := p.works("changes", "--since", "3400"); out != want {
 		t.Errorf("changes says\n%s", out)
+	}
+}
+
+// TestTheMoneyOfABidIsPutAside: no payment says so, and the cash is less all the same.
+func TestTheMoneyOfABidIsPutAside(t *testing.T) {
+	was, now := mine(12480), mine(2480)
+	now.Held, now.Owed = 10000, 500
+	if got := news(&was, &now, nil); len(got) != 1 || got[0] != "cash 2\u202f480 · held for bids 10\u202f000 · owes 500" {
+		t.Errorf("after a bid it says %q", got)
+	}
+	if got := news(&now, &now, nil); len(got) != 0 {
+		t.Errorf("when nothing changed it says %q", got)
 	}
 }
 
@@ -274,6 +286,14 @@ func TestTheDaysSayWhereTheMoneyWent(t *testing.T) {
 `
 	if out := p.works("show", "me.days"); out != want {
 		t.Errorf("the days are\n%s", out)
+	}
+	g.set("GET /api/cities/3/data/me.days", data([]deliveryapi.Day{{Day: 56, Wealth: 9}, {Day: 57, Money: deliveryapi.Money{Licenses: 40000, CarsSold: 8000}, Wealth: 7}}))
+	want = `day  income  salaries  fuel  services  fines  interest  profit  licenses  cars sold  wealth  owed
+ 56       0         0     0         0      0         0       0         0          0       9     0
+ 57       0         0     0         0      0         0       0    40_000      8_000       7     0
+`
+	if out := p.works("show", "me.days"); out != want {
+		t.Errorf("days with a license and a sold car are\n%s", out)
 	}
 	if out := p.works("show", "me.days", "--json"); !strings.Contains(out, `"wealth_before"`) {
 		t.Errorf("as data the days are\n%s", out)

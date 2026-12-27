@@ -503,10 +503,10 @@ Code     none      no repository is connected
 		t.Errorf("status says\n%s", out)
 	}
 	owing := mine(0)
-	owing.Wealth, owing.AutomaticLoan.Owed = -330, 330
+	owing.Wealth, owing.Owed = -330, 330
 	was := g.answers["GET /api/cities/3/data/me"]
 	g.set("GET /api/cities/3/data/me", data(owing))
-	if out := p.works("status"); !strings.Contains(out, "Wealth   -330      cash 0 · owes the bank 330\n") {
+	if out := p.works("status"); !strings.Contains(out, "Wealth   -330      cash 0 · owes 330\n") {
 		t.Errorf("with a loan status says\n%s", out)
 	}
 	g.set("GET /api/cities/3/data/me", was)
