@@ -150,6 +150,8 @@ func TestTheHistoryOfDecisions(t *testing.T) {
 		{Number: 6, Tick: 20, Until: 20, By: "ui", About: "memory", Result: "done", Steps: []deliveryapi.DecisionStep{{Tick: 20, Name: ptr("plan")}}},
 		{Number: 5, Tick: 10, Until: 10, By: "code:ana-k/cars", Version: ptr(int64(30)), About: "event", Result: "failed", Steps: []deliveryapi.DecisionStep{{Tick: 10, Told: &there, Error: ptr("KeyError: 'b'")}}},
 		{Number: 4, Tick: 5, Until: 9, By: "ui", About: "work", Car: ptr("1"), Result: "lost", Money: -1482, Ticks: ptr(int64(0)), Fuel: ptr(int64(0)), FuelPrice: ptr(int64(0)), Salary: ptr(int64(0)), Steps: []deliveryapi.DecisionStep{}},
+		{Number: 3, Tick: 4, Until: 4, By: "ui", About: "work", Car: ptr("1"), Result: "refused", Steps: []deliveryapi.DecisionStep{}, Did: []string{"car.load"}},
+		{Number: 2, Tick: 2, Until: 4, By: "cli", About: "work", Car: ptr("2"), Result: "earned", Money: 24, Steps: []deliveryapi.DecisionStep{}, Did: []string{"car.go_to", "car.deliver"}},
 	}}))
 	g.last()
 	got := p.works("decisions", "--car", "1", "--led-to", "fuel")
@@ -177,6 +179,12 @@ failed · code:ana-k/cars, version 30 · tick 10
        10    error: KeyError: 'b'
 
 lost 1_482 · car 1 · ui · ticks 5 to 9
+
+refused · car 1 · ui · tick 4
+  What was refused: car.load. The steps are not kept any more.
+
+earned 24 · car 2 · cli · ticks 2 to 4
+  What was done: car.go_to, car.deliver. The steps are not kept any more.
 
 There are older ones. Add --before 7 to see them.
 `

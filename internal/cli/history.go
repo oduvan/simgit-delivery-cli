@@ -72,6 +72,13 @@ func chainLines(d deliveryapi.DecisionChain) []string {
 		lines = append(lines, fmt.Sprintf("  It took %s ticks, %s of fuel, which costs about %s, and %s for the driver.",
 			number(*d.Ticks), number(*d.Fuel), number(*d.FuelPrice), number(*d.Salary)))
 	}
+	if d.Did != nil {
+		what := "What was done: "
+		if d.Result == "refused" {
+			what = "What was refused: "
+		}
+		return append(lines, "  "+what+show.Clean(strings.Join(d.Did, ", "))+". The steps are not kept any more.")
+	}
 	at := func(tick int64, text string) { lines = append(lines, fmt.Sprintf("  %7s  %s", number(tick), text)) }
 	var last deliveryapi.Outcome // so that an event is not said twice: it came of one command, and led to the next
 	for _, s := range d.Steps {
