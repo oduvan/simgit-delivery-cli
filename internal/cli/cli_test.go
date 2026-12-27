@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"reflect"
 	"slices"
 	"strings"
@@ -634,9 +635,9 @@ func TestNoCommandOfTheGameIsWrittenByHand(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, c := range calls.Commands {
-			for _, name := range []string{c.Name, `"` + strings.Join(c.Words, " ") + `"`, `"` + c.Words[len(c.Words)-1] + `"`} {
-				if strings.Contains(string(text), name) {
-					t.Errorf("%s names the command %s", f, name)
+			for _, name := range []string{`\b` + regexp.QuoteMeta(c.Name) + `\b`, `"` + strings.Join(c.Words, " ") + `"`, `"` + c.Words[len(c.Words)-1] + `"`} {
+				if regexp.MustCompile(name).Match(text) {
+					t.Errorf("%s names the command %s", f, c.Name)
 				}
 			}
 		}
