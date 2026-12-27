@@ -369,6 +369,41 @@ func TestARunThatCannotStart(t *testing.T) {
 	}
 }
 
+// With --debug the editor starts the first program, with a Python of its own choice. So the one of the terminal may be too old for it, but
+// not for a second program, which the CLI starts itself.
+func TestAnOldPythonInTheTerminal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a program there cannot be given another name with a link")
+	}
+	h := newAtHome(t, "plays")
+	if err := os.Symlink(h.self, filepath.Join(h.home, "python3")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", h.home+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKE_PYTHON", "3 9")
+	run := []string{"run", h.has("main.py", "wait"), "--new", "--debug"}
+	ctx, stop := context.WithCancel(t.Context())
+	h.ctx = ctx
+	go func() {
+		defer stop()
+		file := filepath.Join(h.code, ".delivery", "debug.env")
+		for range 1000 {
+			if _, err := os.Stat(file); err == nil {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Error("the file for the editor never comes")
+	}()
+	if out, note, number := h.types(run...); number != Stopped || !strings.Contains(out, "the module    <Python 3.10 or newer> -m delivery main.py") {
+		t.Errorf("it ends with %d, %q, %q", number, out, note)
+	}
+	h.ctx = t.Context()
+	h.fails(Broke, "is Python 3.9", append(run, "--with", h.has("two.py", "wait"))...)
+	h.fails(Broke, "is Python 3.9", append(run, "--python", "python3")...)
+	h.fails(Broke, "is Python 3.9", run[:3]...)
+}
+
 // A runner and this CLI may be of versions that do not fit together: when an old runner was kept, or when the
 // CLI was. The number says it, so that a script does not take it for a mistake in the line.
 func TestARunnerThatDoesNotFit(t *testing.T) {

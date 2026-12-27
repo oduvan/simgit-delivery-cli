@@ -16,7 +16,8 @@ const everywhere = `Every call takes:
 
 A call ends with a number: 0 it worked, 1 the CLI broke, 2 the line cannot be read, 3 the game
 refused it, 4 you are not allowed to, 5 the server could not be reached, 6 in a local run a program
-ended, 7 a local run could not have its starting point, 130 you stopped it with Ctrl-C.
+ended, 7 a local run could not have its starting point, 8 the CLI and the game do not fit together
+because one of them is too old, 130 you stopped it with Ctrl-C.
 
 Instead of signing in, a program can set DELIVERY_KEY, DELIVERY_CITY and DELIVERY_SERVER.
 `
