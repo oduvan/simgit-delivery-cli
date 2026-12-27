@@ -106,7 +106,8 @@ type run struct {
 	// For Go: a folder of this run, and which machine this is.
 	temporary string
 	machine   [2]string
-	wide      int // of the longest name of a program
+	untold    func() // takes the file for the debugger away. nil when there is none
+	wide      int    // of the longest name of a program
 }
 
 // ending is how a program ended.
@@ -153,6 +154,9 @@ func Run(ctx context.Context, cfg Config) (Summary, error) {
 	defer func() {
 		city.end() // the programs see that the game is over, and end by themselves
 		end(programs)
+		if r.untold != nil {
+			r.untold()
+		}
 	}()
 	if err != nil {
 		return r.summary, err
@@ -320,7 +324,7 @@ func (r *run) startPrograms(ended chan<- ending) ([]*program, error) {
 	for i, p := range r.Programs {
 		env := r.programEnv(p, r.ready.Programs[i].Socket)
 		if i == 0 && r.Debug {
-			r.explain(p, env)
+			r.untold = r.explain(p, env)
 			continue
 		}
 		cmd := exec.Command(r.Python, "-m", "delivery", filepath.Base(p.File))
@@ -384,40 +388,6 @@ func (r *run) programEnv(p Program, socket string) []string {
 		}
 	}
 	return env
-}
-
-// explain says how the player starts the first program, in an editor or a debugger of any kind.
-func (r *run) explain(p Program, env []string) {
-	var to io.Writer = r.out
-	if r.JSON {
-		to = r.Err
-	}
-	folder, err := filepath.Abs(filepath.Dir(p.File))
-	if err != nil {
-		folder = filepath.Dir(p.File)
-	}
-	if p.InGo() {
-		// The debugger builds the program itself, again after every change.
-		flag := "-modfile=" + r.made[0].mod
-		if strings.Contains(flag, " ") {
-			flag = "'" + flag + "'"
-		}
-		_, _ = fmt.Fprintf(to, `The city waits for %s. Start it in your editor or your debugger:
-  the folder        %s
-  the build flags   %s -mod=readonly
-  GOWORK=off
-  DELIVERY_SOCKET=%s
-`, p.Name, folder, flag, value(env, "DELIVERY_SOCKET"))
-		return
-	}
-	_, _ = fmt.Fprintf(to, `The city waits for %s. Start it in your editor or your debugger:
-  the folder    %s
-  the module    %s -m delivery %s
-  DELIVERY_SOCKET=%s
-  PYTHONPATH=%s
-  PYTHONHASHSEED=%s
-  PYTHONSAFEPATH=%s
-`, p.Name, folder, r.Python, filepath.Base(p.File), value(env, "DELIVERY_SOCKET"), value(env, "PYTHONPATH"), value(env, "PYTHONHASHSEED"), value(env, "PYTHONSAFEPATH"))
 }
 
 // end ends every program: they end by themselves when the runner is gone. One that waits in a

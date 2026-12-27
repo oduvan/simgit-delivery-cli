@@ -303,7 +303,8 @@ func TestARunRemovesWhatAKilledOneLeft(t *testing.T) {
 	}
 }
 
-// What the CLI says for a debugger can be typed, also where the temporary files are in a folder with a space.
+// What the CLI says for a debugger can be typed, also where the temporary files are in a folder with a space. With the file for the
+// editor alone Go builds the program too.
 func TestTheBuildFlagsInAFolderWithASpace(t *testing.T) {
 	r := tryGo(t, "plays", "main.go", map[string]string{"go.mod": plainMod, "main.go": waits})
 	folder := filepath.Join(r.home, "my files")
@@ -318,7 +319,17 @@ func TestTheBuildFlagsInAFolderWithASpace(t *testing.T) {
 		for ctx.Err() == nil && !strings.Contains(r.out.String(), "DELIVERY_SOCKET=") {
 			time.Sleep(10 * time.Millisecond)
 		}
-		stop()
+		defer stop()
+		values, err := os.ReadFile(filepath.Join(filepath.Dir(r.Programs[0].File), ".delivery", "debug.env"))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		build := exec.CommandContext(ctx, r.Go, "build", "-o", filepath.Join(r.home, "debugged.exe"), ".")
+		build.Dir, build.Env = filepath.Dir(r.Programs[0].File), append(os.Environ(), strings.Split(strings.TrimSpace(string(values)), "\n")...)
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Errorf("with %s Go says %v:\n%s", values, err, out)
+		}
 	}()
 	_, _ = r.run(ctx) // it is stopped once it has said how to start the program
 	if !regexp.MustCompile(`the build flags   '-modfile=.*my files.*1\.mod' -mod=readonly\n`).MatchString(r.out.String()) {

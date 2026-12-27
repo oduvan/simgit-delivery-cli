@@ -478,6 +478,8 @@ func TestACityThatDoesNotSayTheCash(t *testing.T) {
 func TestARunForADebugger(t *testing.T) {
 	r := try(t, "plays", "wait", "wait")
 	r.Debug = true
+	folder := filepath.Dir(r.Programs[0].File)
+	file := filepath.Join(folder, ".delivery", "debug.env")
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	go func() {
@@ -496,10 +498,13 @@ func TestARunForADebugger(t *testing.T) {
 			if !wait("DELIVERY_SOCKET=", 1) {
 				return
 			}
-			_, after, _ := strings.Cut(r.out.String(), "DELIVERY_SOCKET=")
-			socket, _, _ := strings.Cut(after, "\n")
+			values, err := os.ReadFile(file) // as an editor does
+			if err != nil {
+				t.Error(err)
+				return
+			}
 			cmd := exec.Command(r.Python, "-m", "delivery", r.Programs[0].File)
-			cmd.Env = append(slices.Clone(r.Env), "DELIVERY_SOCKET="+socket)
+			cmd.Env = append(slices.Clone(r.Env), strings.Split(strings.TrimSpace(string(values)), "\n")...)
 			if err := cmd.Start(); err != nil {
 				t.Error(err)
 				return
@@ -516,5 +521,49 @@ func TestARunForADebugger(t *testing.T) {
 	if err != nil || s.Ended != Stopped {
 		t.Errorf("%+v, %v", s, err)
 	}
-	r.shows("The city waits for main.py. Start it in your editor or your debugger:\n", "PYTHONPATH=/the/library\n", "PYTHONHASHSEED=0\n", "PYTHONSAFEPATH=1\n", "-m delivery main.py\n")
+	r.shows("The city waits for main.py. Start it in your editor or your debugger:\n", "PYTHONPATH=/the/library\n", "PYTHONHASHSEED=0\n", "PYTHONSAFEPATH=1\n", "-m delivery main.py\n",
+		"The values are in .delivery/debug.env there too")
+	if left, err := os.ReadDir(folder); err != nil || slices.ContainsFunc(left, func(e os.DirEntry) bool { return e.Name() == ".delivery" }) {
+		t.Errorf("the file for the editor is still there: %v, %v", left, err)
+	}
+}
+
+// TestTheFileForADebugger: git does not see it, a second run takes it over, and what is somebody else's in that folder stays.
+func TestTheFileForADebugger(t *testing.T) {
+	folder, r := t.TempDir(), &run{}
+	own := filepath.Join(folder, ".delivery")
+	names := func() (all []string) {
+		entries, _ := os.ReadDir(own)
+		for _, e := range entries {
+			all = append(all, e.Name())
+		}
+		return all
+	}
+	one, err := r.leave(folder, []string{"DELIVERY_SOCKET=one"})
+	if err != nil || !slices.Equal(names(), []string{".gitignore", "debug.env"}) {
+		t.Fatalf("%v, %v", names(), err)
+	}
+	if text, _ := os.ReadFile(filepath.Join(own, ".gitignore")); string(text) != "*\n" {
+		t.Errorf("git is told %q", text)
+	}
+	two, err := r.leave(folder, []string{"DELIVERY_SOCKET=two", "A=b c"})
+	one()
+	if text, _ := os.ReadFile(filepath.Join(own, "debug.env")); err != nil || string(text) != "DELIVERY_SOCKET=two\nA=b c\n" {
+		t.Errorf("after the first run ended the file has %q, %v", text, err)
+	}
+	two()
+	if names() != nil {
+		t.Errorf("%v is left", names())
+	}
+	two, err = r.leave(folder, []string{"DELIVERY_SOCKET=three"})
+	if err := errors.Join(err, os.WriteFile(filepath.Join(own, "mine"), nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	two()
+	if !slices.Equal(names(), []string{"mine"}) {
+		t.Errorf("%v is left", names())
+	}
+	if _, err := r.leave(filepath.Join(own, "mine"), nil); err == nil {
+		t.Error("a file cannot be written into a file")
+	}
 }
