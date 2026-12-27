@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oduvan/simgit-delivery-cli/internal/calls"
 	"github.com/oduvan/simgit-delivery-cli/internal/client"
 	"github.com/oduvan/simgit-delivery-cli/internal/deliveryapi"
 	"github.com/oduvan/simgit-delivery-cli/internal/localrun/fakes"
@@ -176,7 +177,13 @@ func TestALocalRun(t *testing.T) {
 		t.Errorf("the browser opened %q, and nobody asked for it", h.opened)
 	}
 	start := h.told()
-	want := deliveryapi.Settings{Solo: true, Size: "medium", Demand: "normal", FuelAndService: "normal", StartingCash: 5000}
+	// The cash that the game offers first is a tuned number. The table that is made from the API description knows it.
+	i := slices.IndexFunc(calls.Settings, func(p calls.Param) bool { return p.Name == "starting_cash" })
+	cash, err := strconv.ParseInt(calls.Settings[i].First, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := deliveryapi.Settings{Solo: true, Size: "medium", Demand: "normal", FuelAndService: "normal", StartingCash: cash}
 	if start.Settings == nil || *start.Settings != want || *start.Until != 60 || start.Seed != nil || start.Speed != nil || start.Paused != nil || start.Port != nil {
 		t.Errorf("without options the runner is told %+v", start)
 	}
