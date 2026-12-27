@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"go/version"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,9 +28,11 @@ import (
 func runHelp() [][]string {
 	rows := [][]string{
 		{"--new", "Start in a new city."},
+		{"--from <city>", "Start in your solo city as it is now, by its name or its number. The real city does not notice."},
+		{"--at <tick>", "With --from: as it was when that tick was over."},
 		{"--with <file>", "Another program, with a company of its own. It can stand there several times."},
 		{"--company <name>", "The name of a company. The first one is for the first program, and so on."},
-		{"--ticks <number>", "End the run at this tick. Without it, it goes on until you press Ctrl-C."},
+		{"--ticks <number>", "End the run after so many ticks. Without it, it goes on until you press Ctrl-C."},
 		{"--speed <number>", "How many ticks run in a second, at most, or \"full\": as fast as it goes. Without it, 1, the speed of the game."},
 		{"--paused", "Begin with the city standing still. The page of the run lets it go."},
 		{"--open", "Open the page of the run in your browser."},
@@ -53,7 +56,7 @@ func runHelp() [][]string {
 }
 
 func runOptions() []string {
-	names := []string{"from", "at"} // they are known, and refused with a sentence of their own
+	var names []string
 	for _, row := range runHelp() {
 		name, _, _ := strings.Cut(strings.TrimPrefix(row[0], "--"), " ")
 		names = append(names, name)
@@ -70,14 +73,11 @@ func (c *call) run() error {
 	if len(c.words) == 0 {
 		return badLine("name the file of your program: %s", own["run"].usage)
 	}
-	if c.options.has("from") || c.options.has("at") {
-		return noStart("a run cannot start from a live city yet. Start in a new one: %s", own["run"].usage)
-	}
-	if !c.options.has("new") {
-		return noStart("say where the run starts. This version knows a new city: %s", own["run"].usage)
+	if err := c.together(); err != nil {
+		return err
 	}
 	// The programs get the terminal itself, and not what the CLI writes to. The key stays here.
-	cfg := localrun.Config{From: "a new city", In: c.In, Out: c.App.Out, Err: c.Err, Env: localrun.Without(c.Environ, "DELIVERY_KEY"),
+	cfg := localrun.Config{In: c.In, Out: c.App.Out, Err: c.Err, Env: localrun.Without(c.Environ, "DELIVERY_KEY"),
 		JSON: c.json(), Quiet: c.options.has("quiet"), Debug: c.options.has("debug")}
 	var err error
 	if cfg.Programs, err = programs(append([]string{c.words[0]}, c.options["with"]...), c.options["company"]); err != nil {
@@ -96,12 +96,23 @@ func (c *call) run() error {
 			return err
 		}
 	}
+	from := ""
+	if c.options.has("from") {
+		if from, err = c.fromCity(); err != nil {
+			return err
+		}
+	}
 	r, err := c.theRunner()
 	if err != nil {
 		return err
 	}
 	cfg.Runner = r.Path
 	cfg.Start.Tool = &client.Tool
+	if c.options.has("from") { // last of all, so that it is the city as it is now
+		if err := c.startingPoint(from, &cfg); err != nil {
+			return err
+		}
+	}
 	if c.options.has("open") {
 		cfg.Open = c.Browser
 	}
@@ -196,7 +207,90 @@ func unlike(taken map[string]bool, name string) string {
 	return unique
 }
 
-// start reads what the runner is told. The runner says whether it is allowed.
+// together says what cannot stand on one line. A run never leaves out in silence what it was asked for.
+func (c *call) together() error {
+	from := c.options.has("from")
+	switch {
+	case from && c.options.has("new"):
+		return badLine("a run starts in a new city or in one of yours. Give --new or --from, and not both")
+	case !from && c.options.has("at"):
+		return badLine("--at is a tick of the city that --from names")
+	case !from && !c.options.has("new"):
+		return badLine("say where the run starts: %s", own["run"].usage)
+	case !from:
+		return nil
+	case c.options.has("offline"):
+		return badLine("the server has the city of --from, and --offline does not ask it")
+	case c.options.has("with"):
+		return badLine("a run that starts in your solo city has one program, because the city has one company")
+	case c.options.has("company"):
+		return badLine("a run that starts in your city has your company, with its own name. --company is for a new city")
+	}
+	names := []string{"seed"}
+	for _, s := range calls.Settings {
+		names = append(names, option(s.Name))
+	}
+	for _, name := range names {
+		if c.options.has(name) {
+			return badLine("a run that starts in your city has the seed and the settings of that city. --%s is for a new one", name)
+		}
+	}
+	return nil
+}
+
+// fromCity finds the city that --from names. It is asked for before the runner, so that a wrong name is told at once.
+func (c *call) fromCity() (string, error) {
+	name := c.options.last("from")
+	if name == "" {
+		return "", badLine("--from needs the name of your city. Your cities: delivery cities")
+	}
+	if digits(name) {
+		return name, nil
+	}
+	city, err := c.named(name)
+	var asked *client.Error
+	if errors.As(err, &asked) && asked.Why != client.Unfit && asked.Why != client.NotAllowed && c.ctx.Err() == nil {
+		return "", noStart("the city could not be had: %v", err)
+	}
+	return city.City, err
+}
+
+// startingPoint gets the city itself. When it cannot be had, there is no run: it never starts anywhere else.
+func (c *call) startingPoint(city string, cfg *localrun.Config) error {
+	path := "/api/cities/" + url.PathEscape(city) + "/start"
+	if c.options.has("at") {
+		at := c.options.last("at")
+		if !digits(at) || at == "" {
+			return badLine("--at must be a tick, a whole number, and not %q", at)
+		}
+		path += "?tick=" + at
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	answer, err := cl.Whole().Get(c.ctx, path)
+	var asked *client.Error
+	if errors.As(err, &asked) && asked.Why != client.Unfit && (asked.Why != client.NotAllowed || cl.Key != "") && c.ctx.Err() == nil {
+		return noStart("the city could not be had: %v", err)
+	}
+	if err != nil {
+		return c.signIn(cl, err)
+	}
+	point := &deliveryapi.StartingPoint{}
+	if err := fits(answer, point); err != nil {
+		return err
+	}
+	cfg.Start.StartingPoint = point
+	cfg.Programs[0].Company = point.CompanyName
+	if cfg.Start.Until != nil {
+		until := point.Tick + *cfg.Start.Until
+		cfg.Start.Until = &until
+	}
+	return nil
+}
+
+// start reads what the runner is told. The runner says whether it is allowed. The settings are only for a new city.
 func (c *call) start(programs int) (deliveryapi.RunnerStart, error) {
 	var start deliveryapi.RunnerStart
 	settings := map[string]any{"solo": programs == 1}
@@ -211,12 +305,14 @@ func (c *call) start(programs int) (deliveryapi.RunnerStart, error) {
 		}
 		settings[s.Name] = v
 	}
-	text, err := json.Marshal(settings)
-	if err == nil {
-		err = json.Unmarshal(text, &start.Settings)
-	}
-	if err != nil {
-		return start, err
+	if !c.options.has("from") {
+		text, err := json.Marshal(settings)
+		if err == nil {
+			err = json.Unmarshal(text, &start.Settings)
+		}
+		if err != nil {
+			return start, err
+		}
 	}
 	for name, to := range map[string]**int64{"ticks": &start.Until, "speed": &start.Speed, "port": &start.Port} {
 		if !c.options.has(name) {

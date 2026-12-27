@@ -185,6 +185,9 @@ func fakeRunner(does string) int {
 	go func() { _ = http.Serve(page, web) }()
 
 	ready := deliveryapi.RunnerMessage{Type: "ready", Address: ptr("http://" + page.Addr().String() + "/cities/1"), Seed: ptr("7"), Rules: ptr(int64(14)), Commit: ptr("c0mm1t"), Python: ptr("/the/library")}
+	if from := start.StartingPoint; from != nil {
+		ready.StartedFrom = ptr(fmt.Sprintf("from %s, day %d, tick %d", from.Name, from.Day, from.Tick))
+	}
 	if library := os.Getenv("FAKE_LIBRARY"); library != "" {
 		ready.Go = &library
 	}

@@ -35,7 +35,6 @@ type Config struct {
 	Python   string                  // what runs the programs in Python. Without one it may be empty
 	Go       string                  // what builds the programs in Go. The same
 	Start    deliveryapi.RunnerStart // without the programs
-	From     string                  // where the run starts, in words
 	Programs []Program
 	Env      []string
 	In       io.Reader
@@ -59,6 +58,8 @@ type Summary struct {
 	Ended       string  `json:"ended"`
 	Why         string  `json:"why"`
 	From        string  `json:"started_from"`
+	FromCity    string  `json:"from_city,omitempty"` // of a run that goes on from a real city
+	FromTick    *int64  `json:"from_tick,omitempty"`
 	Seed        string  `json:"seed"`
 	Rules       int64   `json:"rules"`
 	Commit      string  `json:"commit"`
@@ -122,7 +123,10 @@ type message struct {
 
 // Run runs the city until it reaches its last tick, ctx ends, or a program does.
 func Run(ctx context.Context, cfg Config) (Summary, error) {
-	r := &run{Config: cfg, out: output.Check(cfg.Out), summary: Summary{Type: "summary", From: cfg.From}}
+	r := &run{Config: cfg, out: output.Check(cfg.Out), summary: Summary{Type: "summary", From: "a new city"}}
+	if from := cfg.Start.StartingPoint; from != nil {
+		r.summary.FromCity, r.summary.FromTick = from.City, &from.Tick
+	}
 	for _, p := range cfg.Programs {
 		r.Start.Programs = append(r.Start.Programs, deliveryapi.RunnerProgram{Name: p.Name, CompanyName: p.Company})
 		r.summary.Programs = append(r.summary.Programs, Count{Name: p.Name, Company: p.Company})
@@ -276,6 +280,9 @@ func (r *run) waitForCity(ctx context.Context, c *city) error {
 
 func (r *run) greet() {
 	r.summary.Seed, r.summary.Commit = deref(r.ready.Seed), deref(r.ready.Commit)
+	if from := deref(r.ready.StartedFrom); from != "" { // an older runner does not say it, and knows only a new city
+		r.summary.From = show.Clean(from)
+	}
 	if r.ready.Rules != nil {
 		r.summary.Rules = *r.ready.Rules
 	}
@@ -297,7 +304,7 @@ func (r *run) greet() {
 }
 
 func (r *run) where() string {
-	return fmt.Sprintf("%s · seed %s · rules version %d", r.From, show.Clean(r.summary.Seed), r.summary.Rules)
+	return fmt.Sprintf("%s · seed %s · rules version %d", r.summary.From, show.Clean(r.summary.Seed), r.summary.Rules)
 }
 
 // ---------------------------------------------------------------- the programs

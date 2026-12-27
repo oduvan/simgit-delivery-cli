@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net"
 	"net/http"
@@ -78,6 +79,7 @@ type Client struct {
 	Agent  string // what the client calls itself
 	Pause  time.Duration
 	http   http.Client
+	most   int64 // bytes of an answer
 	now    func() time.Time
 }
 
@@ -87,7 +89,7 @@ func wall() time.Time { return time.Now().Round(0) }
 
 // New returns a client for a server.
 func New(server, key, agent string) *Client {
-	return &Client{Server: server, Key: key, Agent: agent, Pause: time.Second, now: wall, http: http.Client{
+	return &Client{Server: server, Key: key, Agent: agent, Pause: time.Second, now: wall, most: largest, http: http.Client{
 		Timeout: timeout,
 		// A key goes to the server it was made for. No answer can send it elsewhere.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -100,6 +102,13 @@ func (c *Client) Patient(wait time.Duration) *Client {
 	slow := *c
 	slow.http.Timeout = wait
 	return &slow
+}
+
+// Whole returns the same client for an answer that may be as large as a city with everything that its company remembers.
+func (c *Client) Whole() *Client {
+	whole := *c
+	whole.http.Timeout, whole.most = downloading, math.MaxInt64-1
+	return &whole
 }
 
 // Address reads the address of a server: the scheme, the host and the port, and nothing else. An
@@ -197,11 +206,11 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, sen
 		return nil, lost("%s does not answer: %v", c.Server, reason(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
-	text, err := io.ReadAll(io.LimitReader(resp.Body, largest+1))
+	text, err := io.ReadAll(io.LimitReader(resp.Body, c.most+1))
 	if err != nil {
 		return nil, lost("the answer of %s broke off: %v", c.Server, reason(err))
 	}
-	if len(text) > largest {
+	if int64(len(text)) > c.most {
 		return nil, lost("the answer of %s is far too large for an answer of the game", c.Server)
 	}
 	// A web server in front of the game answers with a page of its own when the game is away.

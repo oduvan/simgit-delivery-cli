@@ -43,7 +43,7 @@ func try(t *testing.T, runner string, programs ...string) *tried {
 		t.Fatal(err)
 	}
 	r := &tried{t: t, home: t.TempDir(), out: &fakes.Screen{}, err: &fakes.Screen{}}
-	r.Config = Config{Runner: self, Python: self, From: "a new city", In: strings.NewReader(""), Out: r.out, Err: r.err}
+	r.Config = Config{Runner: self, Python: self, In: strings.NewReader(""), Out: r.out, Err: r.err}
 	r.Env = append(os.Environ(), "FAKE_RUNNER="+runner, "FAKE_HOME="+r.home, "DELIVERY_KEY=dlv_secret",
 		"GORACE=atexit_sleep_ms=0") // or every process of the race detector takes a second to end
 	for i, does := range programs {

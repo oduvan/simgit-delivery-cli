@@ -55,6 +55,10 @@ func newAtHome(t *testing.T, runner string) *atHome {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if strings.HasPrefix(r.URL.Path, "/api/cities") {
+			theCities(w, r)
+			return
+		}
 		if r.URL.Path != "/api/runners" {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"error":"there is no such route"}`)
@@ -71,6 +75,39 @@ func newAtHome(t *testing.T, runner string) *atHome {
 	t.Setenv("FAKE_PYTHON", "3 14")
 	t.Setenv("GORACE", "atexit_sleep_ms=0")
 	return h
+}
+
+// theCities are those of the player with the key dlv_ana: their own solo city 12, and three that a run cannot start from.
+func theCities(w http.ResponseWriter, r *http.Request) {
+	say := func(status int, v any) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	if key := r.Header.Get("Authorization"); key == "" {
+		say(http.StatusUnauthorized, deliveryapi.Error{Error: "sign in, or send an access key"})
+		return
+	} else if key != "Bearer dlv_ana" {
+		say(http.StatusNotFound, deliveryapi.Error{Error: "there is no such route"})
+		return
+	}
+	point := deliveryapi.StartingPoint{City: "12", Name: "My test town", Tick: 3402, Day: 57, Rules: 14, Seed: "7", Company: "1", CompanyName: "Two Thumbs", Colour: "#123456",
+		State: json.RawMessage(`{"Public":{"Rare":1}}`), Memory: []deliveryapi.MemoryValue{{Name: "plan", Value: "a \"b\""}}}
+	switch r.URL.Path {
+	case "/api/cities":
+		say(http.StatusOK, []deliveryapi.CityEntry{{City: "12", Name: "My test town"}, {City: "13", Name: "Shared"}})
+	case "/api/cities/12/start":
+		if at := r.URL.Query().Get("tick"); at == "3380" {
+			point.Tick = 3380
+		} else if at != "" {
+			say(http.StatusNotFound, deliveryapi.Error{Error: "the record of this city reaches from tick 0 to tick 3402"})
+			return
+		}
+		say(http.StatusOK, point)
+	case "/api/cities/13/start":
+		say(http.StatusForbidden, deliveryapi.Error{Error: "a local run cannot start from a shared city yet"})
+	default:
+		say(http.StatusOK, map[string]string{"city": "14"})
+	}
 }
 
 // has writes a program that does something, and returns its path.
@@ -117,7 +154,7 @@ func TestALocalRun(t *testing.T) {
 	}
 	start := h.told()
 	want := deliveryapi.Settings{Solo: true, Size: "medium", Demand: "normal", FuelAndService: "normal", StartingCash: 5000}
-	if start.Settings != want || *start.Until != 60 || start.Seed != nil || start.Speed != nil || start.Paused != nil || start.Port != nil {
+	if start.Settings == nil || *start.Settings != want || *start.Until != 60 || start.Seed != nil || start.Speed != nil || start.Paused != nil || start.Port != nil {
 		t.Errorf("without options the runner is told %+v", start)
 	}
 
@@ -129,7 +166,7 @@ func TestALocalRun(t *testing.T) {
 	}
 	start = h.told()
 	want = deliveryapi.Settings{Solo: true, Size: "small", Demand: "high", FuelAndService: "harsh", StartingCash: 900}
-	if start.Settings != want || *start.Seed != "18446744073709551615" || *start.Speed != 0 || !*start.Paused || *start.Port != 8123 || start.Programs[0].CompanyName != "Red Line" {
+	if start.Settings == nil || *start.Settings != want || *start.Seed != "18446744073709551615" || *start.Speed != 0 || !*start.Paused || *start.Port != 8123 || start.Programs[0].CompanyName != "Red Line" {
 		t.Errorf("with every option the runner is told %+v", start)
 	}
 }
@@ -150,6 +187,58 @@ func TestALocalRunAsData(t *testing.T) {
 	}
 	if number != Worked || last.Type != "summary" || last.Ended != "finished" || last.Fingerprint != "f1n6e2" || last.Tick != 41 || last.Programs[0].Cash != 1000 || last.Programs[0].Refused != 1 {
 		t.Errorf("it ends with %d, and the last line is %s", number, lines[len(lines)-1])
+	}
+}
+
+// TestARunFromARealCity goes on from a city of the player.
+func TestARunFromARealCity(t *testing.T) {
+	h := newAtHome(t, "plays")
+	h.env["DELIVERY_KEY"] = "dlv_ana"
+	run := []string{"run", h.has("main.py", "say hello"), "--from", "my test-TOWN", "--ticks", "60", "--python", h.self}
+	out, note, number := h.types(append(run, "--at", "3380")...)
+	if number != Worked || !strings.Contains(out, "Local run · from My test town, day 57, tick 3380 · seed 7 · rules version 14\n") || strings.Count(out, "from My test town, day 57, tick 3380 · seed 7") != 2 {
+		t.Fatalf("it ends with %d: %s\n%s", number, note, out)
+	}
+	if !strings.Contains(out, "main.py  Two Thumbs") {
+		t.Errorf("the summary does not name the company of the city:\n%s", out)
+	}
+	start := h.told()
+	if start.Settings != nil || start.Seed != nil || *start.Until != 3440 || start.Programs[0].CompanyName != "Two Thumbs" || start.StartingPoint == nil ||
+		string(start.StartingPoint.State) != `{"Public":{"Rare":1}}` || start.StartingPoint.Tick != 3380 || start.StartingPoint.Memory[0].Value != "a \"b\"" {
+		t.Errorf("the runner is told %+v", start)
+	}
+
+	// Without --at it is the city as it is now, also by its number.
+	run[3] = "12"
+	out, note, number = h.types(append(run, "--json")...)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	var last struct {
+		From string `json:"started_from"`
+		City string `json:"from_city"`
+		Tick int64  `json:"from_tick"`
+	}
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &last); err != nil || number != Worked || last.From != "from My test town, day 57, tick 3402" || last.City != "12" || last.Tick != 3402 {
+		t.Errorf("it ends with %d, %s, and the last line is %s", number, note, lines[len(lines)-1])
+	}
+	if start := h.told(); *start.Until != 3462 {
+		t.Errorf("60 ticks from tick 3402 end at %d", *start.Until)
+	}
+
+	if err := os.Remove(filepath.Join(h.home, "start.json")); err != nil {
+		t.Fatal(err)
+	}
+	with := func(from string, more ...string) []string {
+		return append([]string{"run", run[1], "--from", from, "--python", h.self}, more...)
+	}
+	h.fails(BadLine, `you have no city "riverton"`, with("riverton")...)
+	h.fails(NoStart, "the city could not be had: the record of this city reaches from tick 0 to tick 3402", with("12", "--at", "9999")...)
+	h.fails(NoStart, "the city could not be had: a local run cannot start from a shared city yet", with("13")...)
+	h.fails(NoServer, "", with("14")...) // the answer has another form than this version knows
+	h.env["DELIVERY_KEY"] = ""
+	h.fails(NotAllowed, "you are not signed in", with("12")...)
+	h.fails(NotAllowed, "you are not signed in", with("my-test-town")...)
+	if _, err := os.Stat(filepath.Join(h.home, "start.json")); err == nil {
+		t.Error("a runner was started for a run that has no city")
 	}
 }
 
@@ -205,9 +294,17 @@ func TestARunThatCannotStart(t *testing.T) {
 		{BadLine, "its name ends with neither .py nor .go", []string{notes, "--new"}},
 		{BadLine, "there is no file", []string{good, "--with", "nothing.py", "--new"}},
 		{BadLine, "too much", []string{good, good, "--new"}},
-		{NoStart, "say where the run starts", []string{good}},
-		{NoStart, "cannot start from a live city yet", []string{good, "--from", "riverton"}},
-		{NoStart, "cannot start from a live city yet", []string{good, "--from", "riverton", "--at", "3380"}},
+		{BadLine, "say where the run starts", []string{good}},
+		{BadLine, "Give --new or --from, and not both", []string{good, "--new", "--from", "riverton"}},
+		{BadLine, "--at is a tick of the city that --from names", []string{good, "--new", "--at", "3380"}},
+		{BadLine, "--offline does not ask it", []string{good, "--from", "riverton", "--offline"}},
+		{BadLine, "the city has one company", []string{good, "--from", "riverton", "--with", good}},
+		{BadLine, "has your company, with its own name", []string{good, "--from", "riverton", "--company", "Red"}},
+		{BadLine, "--seed is for a new one", []string{good, "--from", "riverton", "--seed", "4"}},
+		{BadLine, "--fuel-and-service is for a new one", []string{good, "--from", "riverton", "--fuel-and-service", "harsh"}},
+		{BadLine, "--at must be a tick, a whole number, and not \"-4\"", []string{good, "--from", "4", "--at", "-4", "--python", h.self}},
+		{BadLine, "--from needs the name of your city", []string{good, "--from", "", "--python", h.self}},
+		{NotAllowed, "you are not signed in", []string{good, "--from", "riverton", "--python", h.self}},
 		{BadLine, "size must be one of small, medium, large", []string{good, "--new", "--size", "huge"}},
 		{BadLine, "starting_cash must be a whole number", []string{good, "--new", "--starting-cash", "much"}},
 		{BadLine, "--ticks must be a whole number", []string{good, "--new", "--ticks", "-4"}},
