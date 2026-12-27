@@ -274,3 +274,22 @@ func TestAPatientClient(t *testing.T) {
 	_, err := c.Get(t.Context(), "/api/x")
 	why(t, err, NoAnswer)
 }
+
+// TestAWholeCity: the memory of a company has no limit, so the answer with a city may be larger and slower than any other one.
+func TestAWholeCity(t *testing.T) {
+	c := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, 200, `{"state":`)
+		w.(http.Flusher).Flush()
+		time.Sleep(150 * time.Millisecond)
+		_, _ = io.WriteString(w, `"`+strings.Repeat("x", 100)+`"}`)
+	})
+	c.most, c.http.Timeout = 50, 50*time.Millisecond
+	_, err := c.Get(t.Context(), "/api/cities/1/start")
+	why(t, err, NoAnswer)
+	if got, err := c.Whole().Get(t.Context(), "/api/cities/1/start"); err != nil || len(got) != 112 {
+		t.Errorf("a whole city has %d bytes, %v", len(got), err)
+	}
+	if c.most != 50 || c.http.Timeout != 50*time.Millisecond {
+		t.Error("the limits of the other answers changed")
+	}
+}

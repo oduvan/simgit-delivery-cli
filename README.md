@@ -66,6 +66,8 @@ Look at it: http://127.0.0.1:53211/cities/1
 - `--with other.py` lets a second program play, with a company of its own. One may be in Python and the
   other in Go. `--speed full` goes as fast as it can. `--debug` waits until you start the program in
   your editor or your debugger. `delivery help run` lists every option.
+- `--from my-test-town` in place of `--new` starts in your own solo city as it is now, with its orders, its cars and your
+  memory, and `--at 3380` as it was at a past tick. The real city does not notice.
 - The first run downloads the runner from the server and checks it. After that, a run downloads one
   only when the game has a newer one. `--offline` does not ask the server at all.
   `delivery runner list` shows the runners on your machine, and `delivery runner clean` removes all

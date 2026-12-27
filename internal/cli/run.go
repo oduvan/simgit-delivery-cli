@@ -109,7 +109,7 @@ func (c *call) run() error {
 	cfg.Runner = r.Path
 	cfg.Start.Tool = &client.Tool
 	if c.options.has("from") { // last of all, so that it is the city as it is now
-		if err := c.startingPoint(from, &cfg); err != nil {
+		if err := c.startingPoint(from, r.Rules, &cfg); err != nil {
 			return err
 		}
 	}
@@ -219,6 +219,8 @@ func (c *call) together() error {
 		return badLine("say where the run starts: %s", own["run"].usage)
 	case !from:
 		return nil
+	case c.options.has("at") && (!digits(c.options.last("at")) || c.options.last("at") == ""):
+		return badLine("--at must be a tick, a whole number, and not %q", c.options.last("at"))
 	case c.options.has("offline"):
 		return badLine("the server has the city of --from, and --offline does not ask it")
 	case c.options.has("with"):
@@ -238,14 +240,11 @@ func (c *call) together() error {
 	return nil
 }
 
-// fromCity finds the city that --from names. It is asked for before the runner, so that a wrong name is told at once.
+// fromCity finds the city that --from names, by its name or its number. It is asked for before the runner, so that a wrong name is told at once.
 func (c *call) fromCity() (string, error) {
 	name := c.options.last("from")
 	if name == "" {
 		return "", badLine("--from needs the name of your city. Your cities: delivery cities")
-	}
-	if digits(name) {
-		return name, nil
 	}
 	city, err := c.named(name)
 	var asked *client.Error
@@ -255,14 +254,11 @@ func (c *call) fromCity() (string, error) {
 	return city.City, err
 }
 
-// startingPoint gets the city itself. When it cannot be had, there is no run: it never starts anywhere else.
-func (c *call) startingPoint(city string, cfg *localrun.Config) error {
-	path := "/api/cities/" + url.PathEscape(city) + "/start"
+// startingPoint gets the city itself, for a runner with these rules. When it cannot be had, there is no run: it never starts anywhere else.
+func (c *call) startingPoint(city string, rules int64, cfg *localrun.Config) error {
+	path, at := "/api/cities/"+url.PathEscape(city)+"/start", ""
 	if c.options.has("at") {
-		at := c.options.last("at")
-		if !digits(at) || at == "" {
-			return badLine("--at must be a tick, a whole number, and not %q", at)
-		}
+		at = c.options.last("at")
 		path += "?tick=" + at
 	}
 	cl, err := c.client()
@@ -271,15 +267,21 @@ func (c *call) startingPoint(city string, cfg *localrun.Config) error {
 	}
 	answer, err := cl.Whole().Get(c.ctx, path)
 	var asked *client.Error
-	if errors.As(err, &asked) && asked.Why != client.Unfit && (asked.Why != client.NotAllowed || cl.Key != "") && c.ctx.Err() == nil {
-		return noStart("the city could not be had: %v", err)
+	if errors.As(err, &asked) && asked.Why != client.Unfit && c.ctx.Err() == nil {
+		return noStart("the city could not be had: %v", err) // the server knew the player a moment ago
 	}
 	if err != nil {
-		return c.signIn(cl, err)
+		return err
 	}
 	point := &deliveryapi.StartingPoint{}
 	if err := fits(answer, point); err != nil {
 		return err
+	}
+	if tick, err := strconv.ParseInt(at, 10, 64); point.City != city || at != "" && (err != nil || point.Tick != tick) {
+		return noStart("the server gave tick %d of city %s, and not what was asked for", point.Tick, show.Clean(point.City))
+	}
+	if point.Rules != rules {
+		return noStart("the city is played by rules version %d, and the runner by version %d. The game was changed just now. Try again", point.Rules, rules)
 	}
 	cfg.Start.StartingPoint = point
 	cfg.Programs[0].Company = point.CompanyName
@@ -441,7 +443,11 @@ func (c *call) theRunner() (runner.Runner, error) {
 		return r, err
 	}
 	if err != nil && c.ctx.Err() == nil {
-		return r, noStart("the runner could not be had: %v. With --offline a run uses the one that is on this machine", err)
+		how := ". With --offline a run uses the one that is on this machine"
+		if c.options.has("from") {
+			how = "" // such a run needs the server
+		}
+		return r, noStart("the runner could not be had: %v%s", err, how)
 	}
 	return r, err
 }

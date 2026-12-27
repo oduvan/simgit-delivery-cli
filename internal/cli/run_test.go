@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -86,6 +87,9 @@ func theCities(w http.ResponseWriter, r *http.Request) {
 	if key := r.Header.Get("Authorization"); key == "" {
 		say(http.StatusUnauthorized, deliveryapi.Error{Error: "sign in, or send an access key"})
 		return
+	} else if key == "Bearer dlv_old" {
+		say(http.StatusUnauthorized, deliveryapi.Error{Error: "this access key is not valid"})
+		return
 	} else if key != "Bearer dlv_ana" {
 		say(http.StatusNotFound, deliveryapi.Error{Error: "there is no such route"})
 		return
@@ -94,7 +98,12 @@ func theCities(w http.ResponseWriter, r *http.Request) {
 		State: json.RawMessage(`{"Public":{"Rare":1}}`), Memory: []deliveryapi.MemoryValue{{Name: "plan", Value: "a \"b\""}}}
 	switch r.URL.Path {
 	case "/api/cities":
-		say(http.StatusOK, []deliveryapi.CityEntry{{City: "12", Name: "My test town"}, {City: "13", Name: "Shared"}})
+		all := []deliveryapi.CityEntry{{City: "12", Name: "My test town"}, {City: "13", Name: "Shared"}}
+		for _, city := range []string{"14", "15", "16", "17"} { // each of them is answered in a wrong way
+			all = append(all, deliveryapi.CityEntry{City: city, Name: "Wrong " + city})
+		}
+		all = append(all, deliveryapi.CityEntry{City: "18", Name: "Large"})
+		say(http.StatusOK, all)
 	case "/api/cities/12/start":
 		if at := r.URL.Query().Get("tick"); at == "3380" {
 			point.Tick = 3380
@@ -105,6 +114,20 @@ func theCities(w http.ResponseWriter, r *http.Request) {
 		say(http.StatusOK, point)
 	case "/api/cities/13/start":
 		say(http.StatusForbidden, deliveryapi.Error{Error: "a local run cannot start from a shared city yet"})
+	case "/api/cities/15/start":
+		say(http.StatusOK, point) // another city
+	case "/api/cities/16/start":
+		point.City = "16" // always the city as it is now
+		say(http.StatusOK, point)
+	case "/api/cities/18/start":
+		point.City = "18"
+		for n := range 66 {
+			point.Memory = append(point.Memory, deliveryapi.MemoryValue{Name: strconv.Itoa(n), Value: strings.Repeat("x", 1<<20)})
+		}
+		say(http.StatusOK, point)
+	case "/api/cities/17/start":
+		point.City, point.Rules = "17", 15
+		say(http.StatusOK, point)
 	default:
 		say(http.StatusOK, map[string]string{"city": "14"})
 	}
@@ -224,16 +247,29 @@ func TestARunFromARealCity(t *testing.T) {
 		t.Errorf("60 ticks from tick 3402 end at %d", *start.Until)
 	}
 
-	if err := os.Remove(filepath.Join(h.home, "start.json")); err != nil {
-		t.Fatal(err)
-	}
 	with := func(from string, more ...string) []string {
 		return append([]string{"run", run[1], "--from", from, "--python", h.self}, more...)
 	}
+	// The memory of a company has no limit, so this answer is larger than any other one may be.
+	if _, note, number := h.types(with("large", "--ticks", "60")...); number != Worked || len(h.told().StartingPoint.Memory) != 67 {
+		t.Errorf("a city with a large memory ends with %d: %s", number, note)
+	}
+
+	if err := os.Remove(filepath.Join(h.home, "start.json")); err != nil {
+		t.Fatal(err)
+	}
+	// The number says the same as the name.
 	h.fails(BadLine, `you have no city "riverton"`, with("riverton")...)
+	h.fails(BadLine, `you have no city "99"`, with("99")...)
 	h.fails(NoStart, "the city could not be had: the record of this city reaches from tick 0 to tick 3402", with("12", "--at", "9999")...)
 	h.fails(NoStart, "the city could not be had: a local run cannot start from a shared city yet", with("13")...)
 	h.fails(NoServer, "", with("14")...) // the answer has another form than this version knows
+	h.fails(NoStart, "the server gave tick 3402 of city 12, and not what was asked for", with("15")...)
+	h.fails(NoStart, "the server gave tick 3402 of city 16, and not what was asked for", with("16", "--at", "3380")...)
+	h.fails(NoStart, "the city is played by rules version 15, and the runner by version 14", with("wrong-17")...)
+	h.env["DELIVERY_KEY"] = "dlv_old"
+	h.fails(NotAllowed, "this access key is not valid", with("12")...)
+	h.fails(NotAllowed, "this access key is not valid", with("my-test-town")...)
 	h.env["DELIVERY_KEY"] = ""
 	h.fails(NotAllowed, "you are not signed in", with("12")...)
 	h.fails(NotAllowed, "you are not signed in", with("my-test-town")...)
@@ -302,7 +338,8 @@ func TestARunThatCannotStart(t *testing.T) {
 		{BadLine, "has your company, with its own name", []string{good, "--from", "riverton", "--company", "Red"}},
 		{BadLine, "--seed is for a new one", []string{good, "--from", "riverton", "--seed", "4"}},
 		{BadLine, "--fuel-and-service is for a new one", []string{good, "--from", "riverton", "--fuel-and-service", "harsh"}},
-		{BadLine, "--at must be a tick, a whole number, and not \"-4\"", []string{good, "--from", "4", "--at", "-4", "--python", h.self}},
+		{BadLine, "--at must be a tick, a whole number, and not \"-4\"", []string{good, "--from", "4", "--at", "-4"}},
+		{BadLine, "--at must be a tick, a whole number, and not \"\"", []string{good, "--from", "4", "--at", ""}},
 		{BadLine, "--from needs the name of your city", []string{good, "--from", "", "--python", h.self}},
 		{NotAllowed, "you are not signed in", []string{good, "--from", "riverton", "--python", h.self}},
 		{BadLine, "size must be one of small, medium, large", []string{good, "--new", "--size", "huge"}},
