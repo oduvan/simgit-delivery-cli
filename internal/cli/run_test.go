@@ -341,7 +341,7 @@ func TestARunThatCannotStart(t *testing.T) {
 		{BadLine, "Give --new or --from, and not both", []string{good, "--new", "--from", "riverton"}},
 		{BadLine, "--at is a tick of the city that --from names", []string{good, "--new", "--at", "3380"}},
 		{BadLine, "--offline does not ask it", []string{good, "--from", "riverton", "--offline"}},
-		{BadLine, "the city has one company", []string{good, "--from", "riverton", "--with", good}},
+		{BadLine, "only your company is run", []string{good, "--from", "riverton", "--with", good}},
 		{BadLine, "has your company, with its own name", []string{good, "--from", "riverton", "--company", "Red"}},
 		{BadLine, "--seed is for a new one", []string{good, "--from", "riverton", "--seed", "4"}},
 		{BadLine, "--fuel-and-service is for a new one", []string{good, "--from", "riverton", "--fuel-and-service", "harsh"}},
