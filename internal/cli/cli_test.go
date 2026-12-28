@@ -651,6 +651,7 @@ func TestOwnCitiesGoFirstAndLobbiesAreNamed(t *testing.T) {
 		{City: "9", Name: "Riverton", Lobby: true, Companies: 2},
 		{City: "3", Name: "Riverton", Company: "1", CompanyName: "Red Line", Companies: 1},
 		{City: "4", Name: "Hilltop", Company: "1", CompanyName: "Red Line", Lobby: true, Companies: 1},
+		{City: "5", Name: "Old Town", Company: "2", CompanyName: "Red Line", Left: true},
 	}))
 	if out := p.works("use", "riverton"); !strings.Contains(out, "Riverton") {
 		t.Errorf("use says %q", out)
