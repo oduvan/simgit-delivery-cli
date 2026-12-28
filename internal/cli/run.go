@@ -28,7 +28,7 @@ import (
 func runHelp() [][]string {
 	rows := [][]string{
 		{"--new", "Start in a new city."},
-		{"--from <city>", "Start in your solo city as it is now, by its name or its number. The real city does not notice."},
+		{"--from <city>", "Start in a city of yours, by its name or its number: a solo city as it is now, a shared city 1000 ticks ago with the others played back. The real city does not notice."},
 		{"--at <tick>", "With --from: as it was when that tick was over."},
 		{"--with <file>", "Another program, with a company of its own. It can stand there several times."},
 		{"--company <name>", "The name of a company. The first one is for the first program, and so on."},
@@ -230,7 +230,7 @@ func (c *call) together() error {
 	case c.options.has("offline"):
 		return badLine("the server has the city of --from, and --offline does not ask it")
 	case c.options.has("with"):
-		return badLine("a run that starts in your solo city has one program, because the city has one company")
+		return badLine("a run that starts in a real city has one program, because only your company is run")
 	case c.options.has("company"):
 		return badLine("a run that starts in your city has your company, with its own name. --company is for a new city")
 	}

@@ -67,7 +67,8 @@ Look at it: http://127.0.0.1:53211/cities/1
   other in Go. `--speed full` goes as fast as it can. `--debug` waits until you start the program in
   your editor or your debugger. `delivery help run` lists every option.
 - `--from my-test-town` in place of `--new` starts in your own solo city as it is now, with its orders, its cars and your
-  memory, and `--at 3380` as it was at a past tick. The real city does not notice.
+  memory, and `--at 3380` as it was at a past tick. A shared city starts 1000 ticks ago, or where `--at` says, and only
+  your company is run: everything else happens as it did there. The real city does not notice.
 - The first run downloads the runner from the server and checks it. After that, a run downloads one
   only when the game has a newer one. `--offline` does not ask the server at all.
   `delivery runner list` shows the runners on your machine, and `delivery runner clean` removes all
