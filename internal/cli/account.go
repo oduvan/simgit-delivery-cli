@@ -178,7 +178,7 @@ func (c *call) named(name string) (deliveryapi.CityEntry, error) {
 		}
 		switch {
 		case slug(city.Name) != slug(name):
-		case city.Company == "": // a listed city where the player has no company
+		case city.Company == "" || city.Left: // one that is only visited
 			listed = append(listed, city)
 		default:
 			found = append(found, city)
