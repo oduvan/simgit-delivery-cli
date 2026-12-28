@@ -168,7 +168,7 @@ func digits(s string) bool { return strings.Trim(s, "0123456789") == "" }
 
 // named finds one of the player's cities by its id or by its name.
 func (c *call) named(name string) (deliveryapi.CityEntry, error) {
-	var all, found []deliveryapi.CityEntry
+	var all, found, listed []deliveryapi.CityEntry
 	if _, err := c.get("/api/cities", &all); err != nil {
 		return deliveryapi.CityEntry{}, err
 	}
@@ -176,9 +176,17 @@ func (c *call) named(name string) (deliveryapi.CityEntry, error) {
 		if city.City == name {
 			return city, nil
 		}
-		if slug(city.Name) == slug(name) {
+		switch {
+		case slug(city.Name) != slug(name):
+		case city.Company == "": // a listed city where the player has no company
+			listed = append(listed, city)
+		default:
 			found = append(found, city)
 		}
+	}
+	// A name means one of the player's own cities. Only when none has it, it can mean a listed one.
+	if len(found) == 0 {
+		found = listed
 	}
 	switch len(found) {
 	case 0:

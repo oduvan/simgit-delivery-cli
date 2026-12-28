@@ -126,7 +126,15 @@ func (c *call) cities(map[string]any) error {
 		if city.City == chosen {
 			row[0] = "*"
 		}
-		if city.Asleep {
+		switch {
+		case city.Company == "":
+			row[6] = "listed, you are not in it"
+			if city.Lobby {
+				row[6] = "listed lobby, you are not in it"
+			}
+		case city.Lobby:
+			row[6] = "lobby, not started"
+		case city.Asleep:
 			row[6] = "asleep"
 		}
 		rows = append(rows, row)
