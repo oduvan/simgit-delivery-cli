@@ -127,6 +127,8 @@ func (c *call) cities(map[string]any) error {
 			row[0] = "*"
 		}
 		switch {
+		case city.Left:
+			row[6] = "you left it"
 		case city.Company == "":
 			row[6] = "listed, you are not in it"
 			if city.Lobby {

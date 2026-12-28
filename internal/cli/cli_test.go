@@ -60,7 +60,7 @@ type game struct {
 func newGame(t *testing.T) *game {
 	g := &game{answers: map[string]string{
 		"GET /api/key":    `{"login":"ana-k","name":"terminal"}`,
-		"GET /api/cities": `[{"city":"3","name":"My test town!","company":"1","company_name":"Red Line","solo":true,"lobby":false,"companies":1,"tick":3402,"day":57,"asleep":false},{"city":"7","name":"Twin","company":"4","company_name":"A","solo":true,"lobby":false,"companies":1,"tick":1,"day":1,"asleep":true},{"city":"8","name":"twin","company":"5","company_name":"B","solo":true,"lobby":false,"companies":1,"tick":2,"day":1,"asleep":false}]`,
+		"GET /api/cities": `[{"city":"3","name":"My test town!","company":"1","company_name":"Red Line","solo":true,"lobby":false,"companies":1,"left":false,"tick":3402,"day":57,"asleep":false},{"city":"7","name":"Twin","company":"4","company_name":"A","solo":true,"lobby":false,"companies":1,"left":false,"tick":1,"day":1,"asleep":true},{"city":"8","name":"twin","company":"5","company_name":"B","solo":true,"lobby":false,"companies":1,"left":false,"tick":2,"day":1,"asleep":false}]`,
 		"GET /api/cities/3": data(deliveryapi.Picture{Name: "My test town!", City: deliveryapi.City{Tick: 3402, Day: 57}, Companies: []deliveryapi.Company{
 			{ID: "1", Name: "Red Line", Colour: "#d64545"}, {ID: "2", Name: "Blue", Colour: "#0000ff"}}}),
 		"GET /api/cities/3/data/me":      data(mine(12480, standing, driving)),
@@ -656,7 +656,7 @@ func TestOwnCitiesGoFirstAndLobbiesAreNamed(t *testing.T) {
 		t.Errorf("use says %q", out)
 	}
 	out := p.works("cities")
-	for _, want := range []string{"listed lobby, you are not in it", "lobby, not started"} {
+	for _, want := range []string{"listed lobby, you are not in it", "lobby, not started", "you left it"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("cities does not say %q: %s", want, out)
 		}
