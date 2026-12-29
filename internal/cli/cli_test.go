@@ -90,6 +90,9 @@ func newGame(t *testing.T) *game {
 			status, answer = 401, `{"error":"sign in, or send an access key"}`
 		case !ok && r.Method == "POST":
 			answer = data(calls.Operations[slices.IndexFunc(calls.Operations, func(c calls.Call) bool { return strings.HasSuffix(r.URL.Path, "/"+c.Name) })].Answer)
+			if answer == "null" { // an operation that answers with a list, which the game never sends as null
+				answer = "[]"
+			}
 			if strings.HasSuffix(r.URL.Path, "/can") {
 				answer = `{"accepted":true,"tick":7}`
 			}
