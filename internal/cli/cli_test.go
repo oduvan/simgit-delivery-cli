@@ -271,6 +271,9 @@ func example(p calls.Param) (string, any) {
 	case "enum":
 		return p.Values[0], p.Values[0]
 	case "list":
+		if p.Of == "shape" {
+			return `[{"a":1}]`, []any{map[string]any{"a": float64(1)}}
+		}
 		return "", []any{}
 	case "shape", "any":
 		return `{"a":1}`, map[string]any{"a": float64(1)}

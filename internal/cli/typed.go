@@ -311,6 +311,13 @@ func valueOf(name, kind string, p calls.Param, text string) (any, error) {
 		}
 		return text, nil
 	case "list":
+		// A list of amounts, such as the goods of an order, is typed as JSON: commas are inside of it.
+		if p.Of == "shape" {
+			if !json.Valid([]byte(text)) {
+				return nil, badLine("%s must be JSON, and not %q", name, text)
+			}
+			return json.RawMessage(text), nil
+		}
 		out := []any{}
 		for _, part := range strings.Split(text, ",") {
 			if part == "" {
